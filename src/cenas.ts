@@ -7,6 +7,8 @@ export interface Cena {
   tecla?(e: KeyboardEvent): void
   /** O app saiu da tela. */
   esconder?(): void
+  /** Apareceu versão nova ou mudou a possibilidade de instalar. */
+  appMudou?(): void
 }
 
 export interface Jogo {

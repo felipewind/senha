@@ -1,8 +1,11 @@
 import './style.css'
 import { menosMovimento, type Cena, type Jogo } from './cenas'
+import { aoMudarApp } from './instalar'
 import { Palco } from './palco'
 import { acordarSom, dormirSom } from './som'
 import { CenaAbertura } from './telas'
+
+document.documentElement.dataset.versao = __VERSAO__
 
 const palco = new Palco(() => cena.montar())
 
@@ -50,6 +53,7 @@ const jogo: Jogo = {
   },
 }
 jogo.ir(new CenaAbertura(jogo))
+aoMudarApp(() => cena.appMudou?.())
 
 window.addEventListener('pointerdown', acordarSom)
 window.addEventListener('keydown', (e) => {

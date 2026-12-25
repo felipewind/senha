@@ -24,6 +24,13 @@ Depois de cada palpite as luzes respondem:
 
 No teclado: `1` a `6` colocam as cores, `Backspace` apaga, `Enter` corta o fio e `Esc` pausa.
 
+## Instalar
+
+- **Android:** no menu do jogo, toque em "Instalar no aparelho".
+- **iPhone e iPad:** no Safari, toque em Compartilhar e em "Adicionar à Tela de Início".
+
+Depois da primeira abertura, o jogo funciona sem internet. Quando há versão nova, o menu mostra "Versão nova: atualizar".
+
 ## Desenvolvimento
 
 ```sh

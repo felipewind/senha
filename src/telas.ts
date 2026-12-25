@@ -4,6 +4,7 @@ import { CenaPartida } from './partida'
 import { texto } from './fonte'
 import { anunciar, type Botao } from './palco'
 import { guardarMeta, guardarModo, lerMeta, lerModo, lerPartida, lerRecorde, type Salva } from './guarda'
+import { aplicarVersaoNova, comoInstalar, instalar, temVersaoNova } from './instalar'
 import { METAS, novoDuelo } from './duelo'
 import { armar, retomarDuelo } from './telas-duelo'
 import { MODOS, type Modo } from './regras'
@@ -80,6 +81,11 @@ abstract class CenaLista implements Cena {
 
   protected abstract opcoes(): Omit<Item, 'x' | 'y' | 'w' | 'h'>[]
   protected abstract cabecalho(g: CanvasRenderingContext2D, w: number, h: number): void
+  /** Botão pequeno no topo, para avisos que não fazem parte da lista. */
+  protected aviso(): Item | null {
+    return null
+  }
+  private faixa: Item | null = null
   protected passo = 34
   protected inicio = 0.42
 
@@ -93,7 +99,8 @@ abstract class CenaLista implements Cena {
     this.itens = opcoes.map((b, i) => ({ ...b, x: 10, y: y0 + i * this.passo, w: palco.w - 20, h: this.passo - 2 }))
     const livre = palco.h - RODAPE - (y0 + this.itens.length * this.passo)
     this.fogo = new Fogo(palco.w, Math.max(36, Math.min(110, livre + 10)))
-    palco.botoes(this.itens)
+    this.faixa = this.aviso()
+    palco.botoes(this.faixa ? [...this.itens, this.faixa] : this.itens)
   }
 
   tecla(e: KeyboardEvent): void {
@@ -110,6 +117,12 @@ abstract class CenaLista implements Cena {
     g.drawImage(this.parede, 0, 0)
     this.fogo.desenhar(g, 0, h - RODAPE - this.fogo.h, menosMovimento() ? 0 : dt)
     this.cabecalho(g, w, h)
+    const f = this.faixa
+    if (f) {
+      const aperta = pressionado === f.id
+      g.drawImage(placa(f.w, f.h, 0.4, aperta), f.x, f.y)
+      texto(g, f.texto, f.x + f.w / 2, f.y + Math.floor(f.h / 2) - 3 + (aperta ? 1 : 0), '#8dff7a', { alinhar: 'centro', sombra: '#120a02' })
+    }
 
     const foco = (document.activeElement as HTMLElement | null)?.dataset?.id
     const ativo = this.itens.findIndex((b) => b.id === (pressionado ?? foco))
@@ -147,6 +160,35 @@ abstract class CenaLista implements Cena {
 }
 
 export class CenaMenu extends CenaLista {
+  appMudou(): void {
+    this.montar()
+  }
+
+  protected aviso(): Item | null {
+    const { w } = this.jogo.palco
+    const lugar = { x: Math.round(w / 2 - 90), y: 6, w: 180, h: 28 }
+    if (temVersaoNova())
+      return {
+        ...lugar,
+        id: 'atualizar',
+        texto: 'VERSÃO NOVA: ATUALIZAR',
+        rotulo: 'Atualizar para a versão nova',
+        acao: () => {
+          som.menu()
+          void aplicarVersaoNova()
+        },
+      }
+    const modo = comoInstalar()
+    if (!modo) return null
+    return {
+      ...lugar,
+      id: 'instalar',
+      texto: 'INSTALAR NO APARELHO',
+      rotulo: 'Instalar no aparelho',
+      acao: () => (modo === 'convite' ? void instalar() : this.abrir(new CenaInstalar(this.jogo))),
+    }
+  }
+
   protected opcoes() {
     const salva = lerPartida(false)
     const duelo = lerPartida(true)
@@ -178,7 +220,7 @@ export class CenaMenu extends CenaLista {
 
   protected cabecalho(g: CanvasRenderingContext2D, w: number, h: number): void {
     const l = letreiro()
-    const y = Math.round(h * 0.1)
+    const y = Math.max(38, Math.round(h * 0.1))
     g.drawImage(l, Math.round((w - l.width) / 2), y)
     texto(g, 'DESCUBRA OU EXPLODA', w / 2, y + 92, '#ffb52a', { alinhar: 'centro', sombra: '#2a0803' })
   }
@@ -328,6 +370,67 @@ export class CenaAjuda implements Cena {
     ;(['vermelho', 'azul', 'rosa', 'amarelo'] as const).forEach((c, i) => {
       if (h - 62 > y + 62) g.drawImage(pino(c, 26), Math.round(w / 2 - 66 + i * 36), y + 36)
     })
+    g.drawImage(placa(w - 40, 36, 0.45, pressionado === 'voltar'), 20, h - 48)
+    texto(g, 'VOLTAR', w / 2, h - 37, '#ffe36a', { escala: 2, alinhar: 'centro', sombra: '#120a02' })
+  }
+}
+
+/** O Safari não deixa o site abrir a instalação; só dá para explicar o caminho. */
+export class CenaInstalar implements Cena {
+  private parede!: HTMLCanvasElement
+
+  constructor(private readonly jogo: Jogo) {}
+
+  montar(): void {
+    const { palco } = this.jogo
+    this.parede = parede(palco.w, palco.h)
+    palco.botoes([{ id: 'voltar', rotulo: 'Voltar', x: 20, y: palco.h - 48, w: palco.w - 40, h: 36, acao: () => this.voltar() }])
+    anunciar('Para instalar no iPhone ou iPad: toque em Compartilhar, escolha Adicionar à Tela de Início e confirme em Adicionar.')
+  }
+
+  private voltar(): void {
+    som.menu()
+    this.jogo.ir(new CenaMenu(this.jogo))
+  }
+
+  tecla(e: KeyboardEvent): void {
+    if (e.key === 'Escape') this.voltar()
+  }
+
+  desenhar(g: CanvasRenderingContext2D): void {
+    const { w, h, pressionado } = this.jogo.palco
+    g.drawImage(this.parede, 0, 0)
+    g.drawImage(placa(w - 12, h - 62, 0.2), 6, 6)
+    texto(g, 'INSTALAR', w / 2, 22, '#ff4a2a', { escala: 2, alinhar: 'centro', sombra: '#1a0402' })
+    texto(g, 'NO IPHONE OU IPAD', w / 2, 44, '#e8e2cc', { alinhar: 'centro' })
+
+    const passos = [
+      ['TOQUE EM COMPARTILHAR,', 'O QUADRADO COM A SETA'],
+      ['ESCOLHA "ADICIONAR À', 'TELA DE INÍCIO"'],
+      ['CONFIRME EM', '"ADICIONAR"'],
+    ]
+    passos.forEach((linhas, i) => {
+      const y = 78 + i * 52
+      texto(g, String(i + 1), 28, y, '#ffe36a', { escala: 3, alinhar: 'centro', sombra: '#1a0402' })
+      linhas.forEach((s, k) => texto(g, s, 46, y + 2 + k * 13, '#f4efe0'))
+    })
+    // Ícone de compartilhar do sistema, em pixels.
+    const x = w - 40
+    const y = 80
+    g.fillStyle = '#3d8cff'
+    g.fillRect(x, y + 7, 2, 13)
+    g.fillRect(x + 14, y + 7, 2, 13)
+    g.fillRect(x, y + 18, 16, 2)
+    g.fillRect(x, y + 7, 5, 2)
+    g.fillRect(x + 11, y + 7, 5, 2)
+    g.fillRect(x + 7, y, 2, 14)
+    g.fillRect(x + 5, y + 2, 6, 2)
+    g.fillRect(x + 3, y + 4, 3, 2)
+    g.fillRect(x + 10, y + 4, 3, 2)
+
+    texto(g, 'ABRE EM TELA CHEIA E', w / 2, 244, '#ffb52a', { alinhar: 'centro' })
+    texto(g, 'FUNCIONA SEM INTERNET.', w / 2, 257, '#ffb52a', { alinhar: 'centro' })
+
     g.drawImage(placa(w - 40, 36, 0.45, pressionado === 'voltar'), 20, h - 48)
     texto(g, 'VOLTAR', w / 2, h - 37, '#ffe36a', { escala: 2, alinhar: 'centro', sombra: '#120a02' })
   }
