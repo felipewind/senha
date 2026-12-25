@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { desempacotar, empacotar, superou, type Salva } from '../src/guarda'
 import { NIVEIS, relogio } from '../src/niveis'
-import { novaPartida, palpitar, type Cor } from '../src/regras'
+import { novoDuelo, concluirTurno } from '../src/duelo'
+import { CLASSICO, novaPartida, palpitar, SEIS, type Cor } from '../src/regras'
 
 const senha: Cor[] = ['azul', 'rosa', 'verde', 'amarelo']
 const errado: Cor[] = ['rosa', 'azul', 'verde', 'laranja']
 const nivel = NIVEIS[2]
 const salva: Salva = {
+  modo: CLASSICO,
   nivel,
-  partida: palpitar(novaPartida(nivel.tentativas, senha), errado),
+  duelo: null,
+  partida: palpitar(novaPartida(CLASSICO, nivel.tentativas, senha), errado),
   atual: ['azul', null, null, null],
   decorrido: 42.5,
 }
@@ -18,6 +21,24 @@ describe('partida salva', () => {
     expect(desempacotar(empacotar(salva))).toEqual(salva)
   })
 
+  it('lê a partida salva pela versão 0.2', () => {
+    const { modo, duelo, ...v1 } = JSON.parse(empacotar(salva))
+    expect([modo, duelo]).toEqual(['classico', null])
+    expect(desempacotar(JSON.stringify({ ...v1, v: 1 }))).toEqual(salva)
+  })
+
+  it('guarda o duelo no meio da rodada, com e sem senha armada', () => {
+    const duelo = concluirTurno(novoDuelo(SEIS, nivel, 3), null).duelo
+    const semSenha: Salva = { modo: SEIS, nivel, duelo, partida: null, atual: [], decorrido: 0 }
+    expect(desempacotar(empacotar(semSenha))).toEqual(semSenha)
+    const comSenha: Salva = {
+      ...semSenha,
+      partida: novaPartida(SEIS, nivel.tentativas),
+      atual: Array(6).fill(null),
+    }
+    expect(desempacotar(empacotar(comSenha))).toEqual(comSenha)
+  })
+
   it('ignora textos inválidos, partidas terminadas e tempo esgotado', () => {
     const d = JSON.parse(empacotar(salva))
     const ruins = [
@@ -25,7 +46,7 @@ describe('partida salva', () => {
       '',
       '{',
       'null',
-      JSON.stringify({ ...d, v: 2 }),
+      JSON.stringify({ ...d, v: 3 }),
       JSON.stringify({ ...d, nivel: 'x' }),
       JSON.stringify({ ...d, senha: ['azul', 'azul', 'rosa', 'verde'] }),
       JSON.stringify({ ...d, senha: ['roxo', 'azul', 'rosa', 'verde'] }),

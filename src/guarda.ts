@@ -1,6 +1,7 @@
 // Tudo o que fica salvo no aparelho. Sem armazenamento, o jogo segue sem guardar.
 import { NIVEIS, type Nivel } from './niveis'
-import { CORES, novaPartida, palpitar, TAMANHO, type Cor, type Partida } from './regras'
+import { METAS, type Desempenho, type Duelo } from './duelo'
+import { CLASSICO, CORES, MODOS, novaPartida, palpitar, type Cor, type Modo, type Partida } from './regras'
 
 function ler(chave: string): string | null {
   try {
@@ -26,18 +27,18 @@ export interface Recorde {
   segundos: number | null
 }
 
-const chaveRecorde = (n: Nivel) => `senha.recorde.${n.id}`
+const chaveRecorde = (m: Modo, n: Nivel) => `senha.recorde.${m.id === 'classico' ? '' : `${m.id}.`}${n.id}`
 
-export function lerRecorde(nivel: Nivel): Recorde | null {
+export function lerRecorde(modo: Modo, nivel: Nivel): Recorde | null {
   try {
-    const r = JSON.parse(ler(chaveRecorde(nivel)) ?? 'null')
+    const r = JSON.parse(ler(chaveRecorde(modo, nivel)) ?? 'null')
     if (Number.isInteger(r?.tentativas) && r.tentativas > 0)
       return { tentativas: r.tentativas, segundos: typeof r.segundos === 'number' ? r.segundos : null }
   } catch {
     // Valor corrompido: trata como sem recorde.
   }
   // Na versão 0.1 havia um único recorde, equivalente ao Recruta e sem tempo.
-  const antigo = nivel.id === 'recruta' ? Number(ler('senha.recorde.classico')) : 0
+  const antigo = modo.id === 'classico' && nivel.id === 'recruta' ? Number(ler('senha.recorde.classico')) : 0
   return Number.isInteger(antigo) && antigo > 0 ? { tentativas: antigo, segundos: null } : null
 }
 
@@ -47,29 +48,33 @@ export function superou(novo: Recorde, atual: Recorde | null): boolean {
 }
 
 /** Guarda o resultado se for o melhor; devolve true quando é recorde novo. */
-export function registrar(nivel: Nivel, novo: Recorde): boolean {
-  if (!superou(novo, lerRecorde(nivel))) return false
-  gravar(chaveRecorde(nivel), JSON.stringify(novo))
+export function registrar(modo: Modo, nivel: Nivel, novo: Recorde): boolean {
+  if (!superou(novo, lerRecorde(modo, nivel))) return false
+  gravar(chaveRecorde(modo, nivel), JSON.stringify(novo))
   return true
 }
 
 // --- Partida em andamento ---------------------------------------------------
 
 export interface Salva {
+  modo: Modo
   nivel: Nivel
-  partida: Partida
+  duelo: Duelo | null
+  /** null quando, no duelo, a próxima senha ainda não foi armada. */
+  partida: Partida | null
   atual: (Cor | null)[]
   decorrido: number
 }
 
-const CHAVE_PARTIDA = 'senha.partida'
-
 export function empacotar(s: Salva): string {
+  const { duelo: d, partida: p } = s
   return JSON.stringify({
-    v: 1,
+    v: 2,
+    modo: s.modo.id,
     nivel: s.nivel.id,
-    senha: s.partida.senha,
-    palpites: s.partida.palpites.map((p) => p.cores),
+    duelo: d && { meta: d.meta, pontos: d.pontos, arma: d.arma, primeiro: d.primeiro },
+    senha: p?.senha ?? null,
+    palpites: p?.palpites.map((x) => x.cores) ?? [],
     atual: s.atual,
     decorrido: s.decorrido,
   })
@@ -80,19 +85,50 @@ export function desempacotar(texto: string | null): Salva | null {
   if (!texto) return null
   try {
     const d = JSON.parse(texto)
+    // A versão 1 só tinha o Clássico contra o computador.
+    if (d.v !== 1 && d.v !== 2) return null
+    const modo = d.v === 1 ? CLASSICO : MODOS.find((m) => m.id === d.modo)
     const nivel = NIVEIS.find((n) => n.id === d.nivel)
+    if (!modo || !nivel) return null
+    const duelo = d.duelo ? lerPlacar(d.duelo, modo, nivel) : null
+    if (d.duelo && !duelo) return null
+    if (!d.senha) return duelo && { modo, nivel, duelo, partida: null, atual: [], decorrido: 0 }
+
     const cor = (c: unknown): c is Cor => CORES.includes(c as Cor)
-    if (d.v !== 1 || !nivel || !d.senha.every(cor) || !d.palpites.flat().every(cor)) return null
-    if (d.atual.length !== TAMANHO || !d.atual.every((c: unknown) => c === null || cor(c))) return null
+    if (!d.senha.every(cor) || !d.palpites.flat().every(cor)) return null
+    if (d.atual.length !== modo.tamanho || !d.atual.every((c: unknown) => c === null || cor(c))) return null
     if (typeof d.decorrido !== 'number' || d.decorrido < 0) return null
-    let partida = novaPartida(nivel.tentativas, d.senha)
+    let partida = novaPartida(modo, nivel.tentativas, d.senha)
     for (const p of d.palpites) partida = palpitar(partida, p)
     if (partida.estado !== 'jogando' || (nivel.tempo !== null && d.decorrido >= nivel.tempo)) return null
-    return { nivel, partida, atual: d.atual, decorrido: d.decorrido }
+    return { modo, nivel, duelo, partida, atual: d.atual, decorrido: d.decorrido }
   } catch {
     return null
   }
 }
 
-export const lerPartida = () => desempacotar(ler(CHAVE_PARTIDA))
-export const salvarPartida = (s: Salva | null) => gravar(CHAVE_PARTIDA, s && empacotar(s))
+function lerPlacar(d: Record<string, unknown>, modo: Modo, nivel: Nivel): Duelo | null {
+  const pontos = d.pontos as [number, number]
+  const natural = (n: unknown) => Number.isInteger(n) && (n as number) >= 0
+  if (!METAS.includes(d.meta as number) || (d.arma !== 0 && d.arma !== 1)) return null
+  if (pontos.length !== 2 || !pontos.every((p) => natural(p) && p < (d.meta as number))) return null
+  if (d.primeiro !== undefined && d.primeiro !== null && !natural(d.primeiro)) return null
+  return { modo, nivel, meta: d.meta as number, pontos, arma: d.arma, primeiro: d.primeiro as Desempenho | undefined }
+}
+
+const chavePartida = (duelo: boolean) => (duelo ? 'senha.duelo' : 'senha.partida')
+
+export function lerPartida(duelo: boolean): Salva | null {
+  const s = desempacotar(ler(chavePartida(duelo)))
+  return s && !!s.duelo === duelo ? s : null
+}
+
+export const salvarPartida = (s: Salva) => gravar(chavePartida(!!s.duelo), empacotar(s))
+export const apagarPartida = (duelo: boolean) => gravar(chavePartida(duelo), null)
+
+// --- Preferências -----------------------------------------------------------
+
+export const lerModo = (): Modo => MODOS.find((m) => m.id === ler('senha.modo')) ?? CLASSICO
+export const guardarModo = (m: Modo) => gravar('senha.modo', m.id)
+export const lerMeta = (): number => METAS.find((m) => String(m) === ler('senha.meta')) ?? 5
+export const guardarMeta = (m: number) => gravar('senha.meta', String(m))

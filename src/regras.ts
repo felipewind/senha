@@ -1,7 +1,17 @@
 export const CORES = ['amarelo', 'laranja', 'vermelho', 'azul', 'verde', 'rosa'] as const
 export type Cor = (typeof CORES)[number]
 
-export const TAMANHO = 4
+export interface Modo {
+  id: 'classico' | 'seis'
+  nome: string
+  tamanho: number
+  /** No Desafio 6 cores todas as cores são conhecidas, então só a posição conta. */
+  soPosicao: boolean
+}
+
+export const CLASSICO: Modo = { id: 'classico', nome: '4 CORES', tamanho: 4, soPosicao: false }
+export const SEIS: Modo = { id: 'seis', nome: '6 CORES', tamanho: 6, soPosicao: true }
+export const MODOS: Modo[] = [CLASSICO, SEIS]
 
 export interface Resposta {
   /** Cor certa na posição certa (pino preto do manual). */
@@ -16,6 +26,7 @@ export interface Palpite {
 }
 
 export interface Partida {
+  modo: Modo
   senha: Cor[]
   palpites: Palpite[]
   tentativas: number
@@ -33,34 +44,35 @@ export const sorteioSeguro: Sorteio = (n) => {
   return v[0] % n
 }
 
-export function sortearSenha(sorteio: Sorteio = sorteioSeguro): Cor[] {
+export function sortearSenha(modo: Modo, sorteio: Sorteio = sorteioSeguro): Cor[] {
   const restantes: Cor[] = [...CORES]
-  return Array.from({ length: TAMANHO }, () => restantes.splice(sorteio(restantes.length), 1)[0])
+  return Array.from({ length: modo.tamanho }, () => restantes.splice(sorteio(restantes.length), 1)[0])
 }
 
-export function validar(cores: readonly Cor[]): void {
-  if (cores.length !== TAMANHO) throw new Error(`São necessárias ${TAMANHO} cores`)
+export function validar(modo: Modo, cores: readonly Cor[]): void {
+  if (cores.length !== modo.tamanho) throw new Error(`São necessárias ${modo.tamanho} cores`)
   if (new Set(cores).size !== cores.length) throw new Error('As cores não podem se repetir')
 }
 
-export function responder(senha: readonly Cor[], palpite: readonly Cor[]): Resposta {
+export function responder(modo: Modo, senha: readonly Cor[], palpite: readonly Cor[]): Resposta {
   const exatos = palpite.filter((c, i) => senha[i] === c).length
+  if (modo.soPosicao) return { exatos, deslocados: 0 }
   const presentes = palpite.filter((c) => senha.includes(c)).length
   return { exatos, deslocados: presentes - exatos }
 }
 
-export function novaPartida(tentativas: number, senha: Cor[] = sortearSenha()): Partida {
-  validar(senha)
-  return { senha, tentativas, palpites: [], estado: 'jogando' }
+export function novaPartida(modo: Modo, tentativas: number, senha: Cor[] = sortearSenha(modo)): Partida {
+  validar(modo, senha)
+  return { modo, senha, tentativas, palpites: [], estado: 'jogando' }
 }
 
 export function palpitar(partida: Partida, cores: Cor[]): Partida {
   if (partida.estado !== 'jogando') throw new Error('A partida já terminou')
-  validar(cores)
-  const resposta = responder(partida.senha, cores)
+  validar(partida.modo, cores)
+  const resposta = responder(partida.modo, partida.senha, cores)
   const palpites = [...partida.palpites, { cores: [...cores], resposta }]
   const estado =
-    resposta.exatos === TAMANHO
+    resposta.exatos === partida.modo.tamanho
       ? 'desarmada'
       : palpites.length >= partida.tentativas
         ? 'explodiu'

@@ -71,10 +71,11 @@ export function encaixe(d: number, aceso = false): HTMLCanvasElement {
 }
 
 /** LED: 'exato' é um disco verde cheio; 'deslocado' é um anel âmbar. */
-export function led(tipo: 'exato' | 'deslocado' | 'nada' | 'apagado'): HTMLCanvasElement {
-  return guardar(`led${tipo}`, () =>
-    pintar(11, 11, (x, y) => {
-      const q = Math.hypot(x - 5, y - 5)
+export function led(tipo: 'exato' | 'deslocado' | 'nada' | 'apagado', d = 11): HTMLCanvasElement {
+  return guardar(`led${tipo}${d}`, () =>
+    pintar(d, d, (x, y) => {
+      const meio = (d - 1) / 2
+      const q = (Math.hypot(x - meio, y - meio) * 5) / meio
       if (q > 5.3) return null
       if (tipo === 'exato') return q > 4.4 ? rgb('#0b5c14') : q < 1.8 ? rgb('#e6ffd0') : rgb('#3dea46')
       if (tipo === 'deslocado') return q > 2.9 ? rgb('#ffb52a') : rgb('#1a0f00')

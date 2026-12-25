@@ -18,6 +18,8 @@ export class Palco {
   h = ALTURA_MIN
   readonly g: CanvasRenderingContext2D
   pressionado: string | null = null
+  /** Momento do último toque ou clique com ponteiro. */
+  ultimoPonteiro = -Infinity
   private readonly app = document.getElementById('app')!
   private readonly caixa = document.getElementById('palco')!
   private readonly tela = document.getElementById('tela') as HTMLCanvasElement
@@ -33,6 +35,8 @@ export class Palco {
       aoMudar()
     })
     window.addEventListener('pointerup', () => (this.pressionado = null))
+    // Segurar um botão não deve abrir o menu do navegador.
+    this.caixa.addEventListener('contextmenu', (e) => e.preventDefault())
     window.addEventListener('pointercancel', () => (this.pressionado = null))
   }
 
@@ -68,7 +72,10 @@ export class Palco {
         no = document.createElement('button')
         no.type = 'button'
         no.dataset.id = b.id
-        no.addEventListener('pointerdown', () => (this.pressionado = b.id))
+        no.addEventListener('pointerdown', () => {
+          this.pressionado = b.id
+          this.ultimoPonteiro = performance.now()
+        })
         no.addEventListener('click', () => this.acoes.get(b.id)?.())
         this.nos.set(b.id, no)
         this.camada.append(no)

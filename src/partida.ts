@@ -2,9 +2,10 @@ import { chama, encaixe, Fogo, led, parede, pino, placa, rosto, ROSTO, seteSegme
 import { menosMovimento, type Cena, type Jogo } from './cenas'
 import { texto } from './fonte'
 import { anunciar, type Botao } from './palco'
-import { lerRecorde, registrar, salvarPartida, type Salva } from './guarda'
+import { concluirTurno, nomeJogador, outro, type Duelo, type Turno } from './duelo'
+import { apagarPartida, lerRecorde, registrar, salvarPartida, type Salva } from './guarda'
 import { relogio, type Nivel } from './niveis'
-import { CORES, esgotarTempo, novaPartida, palpitar, TAMANHO, type Cor, type Partida } from './regras'
+import { CORES, esgotarTempo, novaPartida, palpitar, type Cor, type Modo, type Partida } from './regras'
 import { som } from './som'
 
 type Fase = 'jogando' | 'revelando' | 'silencio' | 'pavio' | 'explodindo' | 'fim'
@@ -29,9 +30,26 @@ const PAINEL = 52
 const PASSO_LED = 0.24
 const PAUSA_ULTIMO = 0.75
 
+export interface Inicio {
+  modo: Modo
+  nivel: Nivel
+  duelo?: Duelo | null
+  /** Senha montada por uma pessoa; sem ela, o computador sorteia. */
+  senha?: Cor[]
+  salva?: Salva
+  aoSair: () => void
+  /** No duelo, chamado depois do resultado para seguir ao placar. */
+  aoConcluir?: (t: Turno) => void
+}
+
 export class CenaPartida implements Cena {
+  private readonly modo: Modo
+  private readonly nivel: Nivel
+  private readonly duelo: Duelo | null
+  private readonly n: number
+  private turno: Turno | null = null
   private partida: Partida
-  private atual: (Cor | null)[] = Array(TAMANHO).fill(null)
+  private atual: (Cor | null)[]
   private decorrido = 0
   private marca = 0
   private pausada = false
@@ -54,16 +72,17 @@ export class CenaPartida implements Cena {
 
   constructor(
     private readonly jogo: Jogo,
-    private readonly nivel: Nivel,
-    private readonly aoSair: () => void,
-    salva?: Salva,
+    private readonly inicio: Inicio,
   ) {
-    this.partida = salva?.partida ?? novaPartida(nivel.tentativas)
-    if (salva) {
-      this.atual = [...salva.atual]
-      this.decorrido = salva.decorrido
-    }
-    this.recorde = lerRecorde(nivel)?.tentativas ?? null
+    const { modo, nivel, salva } = inicio
+    this.modo = modo
+    this.nivel = nivel
+    this.duelo = inicio.duelo ?? null
+    this.n = modo.tamanho
+    this.partida = salva?.partida ?? novaPartida(modo, nivel.tentativas, inicio.senha)
+    this.atual = salva?.partida ? [...salva.atual] : this.vazia()
+    this.decorrido = salva?.decorrido ?? 0
+    this.recorde = lerRecorde(modo, nivel)?.tentativas ?? null
     document.getElementById('historico')!.replaceChildren()
     this.partida.palpites.forEach((_, i) => this.listar(i))
     this.salvar()
@@ -71,18 +90,24 @@ export class CenaPartida implements Cena {
     anunciar(`Bomba armada. Você tem ${this.restam()} tentativas, ${tempo}.`)
   }
 
+  private vazia = (): (Cor | null)[] => Array(this.modo.tamanho).fill(null)
   private restam = () => this.partida.tentativas - this.partida.palpites.length
   private resta = () => (this.nivel.tempo === null ? Infinity : Math.max(0, this.nivel.tempo - this.decorrido))
   private correndo = () => this.fase === 'jogando' && !this.pausada
 
   private salvar(): void {
-    const { nivel, partida, atual, decorrido } = this
-    salvarPartida(partida.estado === 'jogando' ? { nivel, partida, atual, decorrido } : null)
+    const { modo, nivel, duelo, partida, atual, decorrido } = this
+    if (partida.estado === 'jogando') return salvarPartida({ modo, nivel, duelo, partida, atual, decorrido })
+    if (!duelo) return apagarPartida(false)
+    // O turno já está decidido: guarda o placar para continuar da próxima senha.
+    this.turno ??= concluirTurno(duelo, partida.estado === 'desarmada' ? partida.palpites.length : null)
+    if (this.turno.vencedor !== null) apagarPartida(true)
+    else salvarPartida({ modo, nivel, duelo: this.turno.duelo, partida: null, atual: [], decorrido: 0 })
   }
 
   private listar(i: number): string {
     const { cores, resposta } = this.partida.palpites[i]
-    const frase = `${cores.join(', ')}: ${resposta.exatos} no lugar certo, ${resposta.deslocados} fora do lugar`
+    const frase = `${cores.join(', ')}: ${resposta.exatos} no lugar certo${this.modo.soPosicao ? '' : `, ${resposta.deslocados} fora do lugar`}`
     const li = document.createElement('li')
     li.textContent = frase
     document.getElementById('historico')!.append(li)
@@ -103,8 +128,9 @@ export class CenaPartida implements Cena {
     const acaoH = 30 + Math.min(10, sobra)
     const acaoY = painelY - acaoH - 4
     const paletaY = acaoY - paletaH - 4
-    const d = Math.min(linhaH - 3, 28)
-    const passoX = Math.min(34, Math.floor((w - 24 - 26 - 56) / 4))
+    const leds = this.n > 4 ? 48 : 60
+    const passoX = Math.min(34, Math.floor((w - 46 - leds) / this.n))
+    const d = Math.min(linhaH - 3, 28, passoX - 2)
     this.m = { visorH, linhasY: 6 + visorH + 4, linhaH, paletaY, paletaH, acaoY, acaoH, painelY, colX: 36, passoX, d }
     this.fundo = parede(w, h)
     this.fogo = new Fogo(w, 70)
@@ -157,7 +183,8 @@ export class CenaPartida implements Cena {
     if (this.fase === 'fim') {
       const y = m.acaoY
       const lw = Math.floor((w - 16) * 0.62)
-      lista.push({ id: 'denovo', rotulo: 'Jogar de novo', x: 6, y, w: lw, h: m.acaoH, acao: () => this.deNovo() })
+      if (this.duelo) lista.push({ id: 'seguir', rotulo: 'Ver placar', x: 6, y, w: lw, h: m.acaoH, acao: () => this.seguir() })
+      else lista.push({ id: 'denovo', rotulo: 'Jogar de novo', x: 6, y, w: lw, h: m.acaoH, acao: () => this.deNovo() })
       lista.push({ id: 'menu', rotulo: 'Menu', x: 10 + lw, y, w: w - 16 - lw, h: m.acaoH, acao: () => this.sair() })
     }
     palco.botoes(lista)
@@ -198,14 +225,14 @@ export class CenaPartida implements Cena {
   }
 
   private apagar(): void {
-    for (let i = TAMANHO - 1; i >= 0; i--) if (this.atual[i]) return this.retirar(i)
+    for (let i = this.n - 1; i >= 0; i--) if (this.atual[i]) return this.retirar(i)
   }
 
   private cortar(): void {
     if (!this.correndo() || this.atual.includes(null)) return
     const cores = this.atual as Cor[]
     this.partida = palpitar(this.partida, cores)
-    this.atual = Array(TAMANHO).fill(null)
+    this.atual = this.vazia()
     this.ledsVisiveis = 0
     this.salvar()
     som.cortar()
@@ -221,13 +248,18 @@ export class CenaPartida implements Cena {
 
   private deNovo(): void {
     som.menu()
-    this.jogo.ir(new CenaPartida(this.jogo, this.nivel, this.aoSair), true)
+    this.jogo.ir(new CenaPartida(this.jogo, { modo: this.modo, nivel: this.nivel, aoSair: this.inicio.aoSair }), true)
+  }
+
+  private seguir(): void {
+    som.menu()
+    if (this.turno) this.inicio.aoConcluir?.(this.turno)
   }
 
   private sair(): void {
     this.salvar()
     som.menu()
-    this.aoSair()
+    this.inicio.aoSair()
   }
 
   tecla(e: KeyboardEvent): void {
@@ -243,7 +275,7 @@ export class CenaPartida implements Cena {
 
   private leds(i: number): ('exato' | 'deslocado' | 'nada')[] {
     const { exatos, deslocados } = this.partida.palpites[i].resposta
-    return Array.from({ length: TAMANHO }, (_, k) => (k < exatos ? 'exato' : k < exatos + deslocados ? 'deslocado' : 'nada'))
+    return Array.from({ length: this.n }, (_, k) => (k < exatos ? 'exato' : k < exatos + deslocados ? 'deslocado' : 'nada'))
   }
 
   private avancar(dt: number): void {
@@ -268,7 +300,7 @@ export class CenaPartida implements Cena {
       this.decorrido += real
       if (this.resta() <= 0) {
         this.partida = esgotarTempo(this.partida)
-        this.atual = Array(TAMANHO).fill(null)
+        this.atual = this.vazia()
         this.salvar()
         this.susto = 0.9
         som.pavio()
@@ -285,18 +317,19 @@ export class CenaPartida implements Cena {
         this.proximaBatida = this.resta() < 10 ? 0.55 : 0.85
       }
     } else if (this.fase === 'revelando') {
-      const quando = (k: number) => 0.35 + k * PASSO_LED + (k === TAMANHO - 1 ? PAUSA_ULTIMO : 0)
-      if (this.ledsVisiveis < TAMANHO && this.tFase >= quando(this.ledsVisiveis)) {
+      const quando = (k: number) => 0.35 + k * PASSO_LED + (k === this.n - 1 ? PAUSA_ULTIMO : 0)
+      if (this.ledsVisiveis < this.n && this.tFase >= quando(this.ledsVisiveis)) {
         const tipo = this.leds(this.partida.palpites.length - 1)[this.ledsVisiveis++]
         if (tipo === 'exato') som.ledExato()
         else if (tipo === 'deslocado') som.ledDeslocado()
         else som.ledNada()
       }
-      if (this.tFase >= quando(TAMANHO - 1) + 0.35) this.concluirPalpite()
+      if (this.tFase >= quando(this.n - 1) + 0.35) this.concluirPalpite()
     } else if (this.fase === 'silencio' && this.tFase > 1) {
       som.desarmar()
-      this.recordeNovo = registrar(this.nivel, { tentativas: this.partida.palpites.length, segundos: Math.floor(this.decorrido) })
-      this.recorde = lerRecorde(this.nivel)?.tentativas ?? this.partida.palpites.length
+      // No duelo a senha vem de uma pessoa, então não vale recorde.
+      this.recordeNovo = !this.duelo && registrar(this.modo, this.nivel, { tentativas: this.partida.palpites.length, segundos: Math.floor(this.decorrido) })
+      this.recorde = lerRecorde(this.modo, this.nivel)?.tentativas ?? this.partida.palpites.length
       this.mudar('fim')
       anunciar(`Bomba desarmada em ${this.partida.palpites.length} tentativas. A senha era ${this.partida.senha.join(', ')}.`)
     } else if (this.fase === 'pavio' && this.tFase > 0.9) {
@@ -362,7 +395,7 @@ export class CenaPartida implements Cena {
 
   // --- Desenho --------------------------------------------------------------
 
-  private fimDosEncaixes = () => this.m.colX + this.m.passoX * TAMANHO
+  private fimDosEncaixes = () => this.m.colX + this.m.passoX * this.n
 
   desenhar(g: CanvasRenderingContext2D, dt: number): void {
     this.avancar(dt)
@@ -455,10 +488,11 @@ export class CenaPartida implements Cena {
     const ultimo = this.fase === 'jogando' && this.restam() === 1
     texto(g, aberto ? 'COFRE ABERTO' : ultimo ? 'ÚLTIMO FIO!' : 'COFRE LACRADO', cx + cw / 2, vy - 2, aberto ? '#a8ff9a' : ultimo ? '#ffe36a' : '#e8e2cc', { alinhar: 'centro', sombra: '#12100d' })
     g.drawImage(placa(cw, 24, 0.08, true), cx, vy + 9)
-    const passo = Math.floor((cw - 6) / TAMANHO)
-    for (let i = 0; i < TAMANHO; i++) {
+    const passo = Math.floor((cw - 6) / this.n)
+    const dp = Math.min(18, passo - 1)
+    for (let i = 0; i < this.n; i++) {
       const x = cx + 3 + i * passo
-      if (aberto) g.drawImage(pino(this.partida.senha[i], 18), x + Math.floor((passo - 18) / 2), vy + 12)
+      if (aberto) g.drawImage(pino(this.partida.senha[i], dp), x + Math.floor((passo - dp) / 2), vy + 21 - Math.floor(dp / 2))
       else {
         g.drawImage(placa(passo - 2, 18, 0.5), x + 1, vy + 12)
         texto(g, '?', x + passo / 2, vy + 17, '#12100d', { alinhar: 'centro' })
@@ -512,7 +546,7 @@ export class CenaPartida implements Cena {
       g.fillRect(fim, cy - 1, 10, 1)
     }
 
-    for (let k = 0; k < TAMANHO; k++) {
+    for (let k = 0; k < this.n; k++) {
       const x = m.colX + k * m.passoX + Math.floor((m.passoX - m.d) / 2)
       const cor = passada ? this.partida.palpites[i].cores[k] : ativa ? this.atual[k] : null
       g.drawImage(encaixe(m.d, ativa), x, cy - Math.floor(m.d / 2))
@@ -521,11 +555,15 @@ export class CenaPartida implements Cena {
 
     const tipos = passada ? this.leds(i) : []
     const revelando = i === usadas - 1 && this.fase === 'revelando'
-    const espaco = w - 10 - (fim + 11)
-    const passoLed = Math.min(14, Math.floor(espaco / TAMANHO))
-    for (let k = 0; k < TAMANHO; k++) {
+    // Com seis cores as luzes ficam em duas fileiras de três, como no tabuleiro.
+    const duas = this.n > 4
+    const colunas = duas ? this.n / 2 : this.n
+    const passoLed = duas ? 11 : Math.min(14, Math.floor((w - 21 - fim) / colunas))
+    for (let k = 0; k < this.n; k++) {
       const aceso = passada && (!revelando || k < this.ledsVisiveis)
-      g.drawImage(led(aceso ? tipos[k] : 'apagado'), w - 10 - (TAMANHO - k) * passoLed, cy - 5)
+      const x = w - 10 - (colunas - (k % colunas)) * passoLed
+      const ly = duas ? cy - 10 + Math.floor(k / colunas) * 10 : cy - 5
+      g.drawImage(led(aceso ? tipos[k] : 'apagado', duas ? 9 : 11), x, ly)
     }
   }
 
@@ -581,9 +619,11 @@ export class CenaPartida implements Cena {
       : this.recordeNovo
         ? `NOVO RECORDE: ${n} EM ${relogio(this.decorrido)}!`
         : `${n} ${n === 1 ? 'TENTATIVA' : 'TENTATIVAS'} EM ${relogio(this.decorrido)}`
-    texto(g, linha, w / 2, y + 26, '#f4efe0', { alinhar: 'centro', sombra: '#120402' })
+    const quem = this.duelo ? `${nomeJogador(outro(this.duelo.arma))}: ` : ''
+    texto(g, quem + linha, w / 2, y + 26, '#f4efe0', { alinhar: 'centro', sombra: '#120402' })
     const lw = Math.floor((w - 16) * 0.62)
-    this.botao(g, 'denovo', 'DE NOVO', 6, lw, true, 2)
+    if (this.duelo) this.botao(g, 'seguir', 'PLACAR', 6, lw, true, 2)
+    else this.botao(g, 'denovo', 'DE NOVO', 6, lw, true, 2)
     this.botao(g, 'menu', 'MENU', 10 + lw, w - 16 - lw, true, 1)
   }
 
@@ -599,9 +639,10 @@ export class CenaPartida implements Cena {
       texto(g, s, x, y + 10, '#e0281a', { escala: 3, alinhar: 'centro', sombra: '#1c0402' })
     }
     numero(String(this.restam()), lado / 2)
-    numero(this.recorde ? String(this.recorde) : '-', w - lado / 2)
+    const placar = this.turno && this.fase === 'fim' ? this.turno.duelo.pontos : this.duelo?.pontos
+    numero(placar ? placar.join('-') : this.recorde ? String(this.recorde) : '-', w - lado / 2)
     texto(g, 'RESTAM', lado / 2, y + 39, '#d8d2bc', { alinhar: 'centro', sombra: '#12100d' })
-    texto(g, 'RECORDE', w - lado / 2, y + 39, '#d8d2bc', { alinhar: 'centro', sombra: '#12100d' })
+    texto(g, this.duelo ? 'PLACAR' : 'RECORDE', w - lado / 2, y + 39, '#d8d2bc', { alinhar: 'centro', sombra: '#12100d' })
 
     const tensao = Math.min(4, Math.floor((1 - this.folga()) * 4.6))
     let exp: Expressao = 'normal'
