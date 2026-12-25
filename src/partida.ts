@@ -322,9 +322,15 @@ export class CenaPartida implements Cena {
 
     const ultimo = this.fase === 'jogando' && this.partida.palpites.length === MAX_TENTATIVAS - 1
     if (ultimo || this.fase === 'pavio') {
-      const a = calmo ? 0.14 : 0.1 + 0.12 * Math.max(0, Math.sin(this.t * 6))
+      // Só nas bordas: vermelho sobre os pinos confundiria amarelo com laranja.
+      const a = calmo ? 0.3 : 0.12 + 0.3 * Math.max(0, Math.sin(this.t * 6))
       g.fillStyle = `rgba(255,0,0,${a.toFixed(3)})`
-      g.fillRect(0, 0, w, h)
+      for (const e of [3, 6, 10]) {
+        g.fillRect(0, 0, w, e)
+        g.fillRect(0, h - e, w, e)
+        g.fillRect(0, e, e, h - 2 * e)
+        g.fillRect(w - e, e, e, h - 2 * e)
+      }
     }
     if (this.clarao > 0 && !calmo) {
       g.fillStyle = `rgba(255,244,214,${this.clarao.toFixed(3)})`
