@@ -62,7 +62,6 @@ export class CenaPartida implements Cena {
   private tFase = 0
   private t = 0
   private ledsVisiveis = 0
-  private proximoBipe = 1
   private tremor = 0
   private clarao = 0
   private susto = 0
@@ -340,11 +339,6 @@ export class CenaPartida implements Cena {
         som.pavio()
         return this.mudar('pavio')
       }
-      this.proximoBipe -= dt
-      if (this.proximoBipe <= 0) {
-        som.bipe(!this.urgente())
-        this.proximoBipe = 0.35 + 1.75 * this.folga()
-      }
       this.proximaBatida -= dt
       if (this.urgente() && this.proximaBatida <= 0) {
         som.coracao()
@@ -397,7 +391,6 @@ export class CenaPartida implements Cena {
     }
     const restam = this.restam()
     anunciar(`${frase}. ${restam === 1 ? 'Último fio!' : `Restam ${restam} tentativas.`}`)
-    this.proximoBipe = 0.8
     this.mudar('jogando')
   }
 

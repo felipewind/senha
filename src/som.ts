@@ -125,7 +125,6 @@ export const som = {
     nota(95, 0.35, 0.3, 'sawtooth', 45)
     vibrar([40, 30, 60])
   },
-  bipe: (grave: boolean) => nota(grave ? 980 : 1320, 0.05, 0.1),
   coracao: () => {
     nota(62, 0.14, 0.7, 'sine', 40)
     nota(54, 0.16, 0.55, 'sine', 34, 0.2)
