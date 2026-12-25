@@ -1,6 +1,6 @@
 import { chama, encaixe, Fogo, led, parede, pino, placa, rosto, ROSTO, seteSegmentos, type Expressao } from './arte'
 import { menosMovimento, type Cena, type Jogo } from './cenas'
-import { texto } from './fonte'
+import { larguraTexto, texto } from './fonte'
 import { anunciar, type Botao } from './palco'
 import { concluirTurno, nomeJogador, outro, type Duelo, type Turno } from './duelo'
 import { apagarPartida, lerRecorde, registrar, salvarPartida, type Salva } from './guarda'
@@ -27,6 +27,7 @@ interface Bola {
 }
 
 const PAINEL = 52
+const LEGENDA = 14
 const PASSO_LED = 0.24
 const PAUSA_ULTIMO = 0.75
 
@@ -118,13 +119,13 @@ export class CenaPartida implements Cena {
     const { w, h } = this.jogo.palco
     const painelY = h - PAINEL
     const n = this.partida.tentativas
-    let sobra = h - (6 + 44 + 4 + n * 20 + 6 + 40 + 4 + 30 + 4 + PAINEL)
+    let sobra = h - (6 + 44 + 4 + n * 20 + 4 + LEGENDA + 36 + 4 + 30 + 4 + PAINEL)
     const linhaH = 20 + Math.min(14, Math.max(0, Math.floor(sobra / n)))
     sobra = Math.max(0, sobra - (linhaH - 20) * n)
     const visorH = 44 + Math.min(16, sobra)
     sobra -= visorH - 44
-    const paletaH = 40 + Math.min(14, sobra)
-    sobra -= paletaH - 40
+    const paletaH = 36 + Math.min(18, sobra)
+    sobra -= paletaH - 36
     const acaoH = 30 + Math.min(10, sobra)
     const acaoY = painelY - acaoH - 4
     const paletaY = acaoY - paletaH - 4
@@ -412,6 +413,7 @@ export class CenaPartida implements Cena {
     g.drawImage(this.fundo, 0, 0)
     this.desenharVisor(g)
     g.drawImage(placa(w - 12, m.linhaH * this.partida.tentativas + 4, 0.26), 6, m.linhasY - 2)
+    if (!this.pausada) this.desenharLegenda(g)
     if (this.pausada) this.desenharPausa(g)
     else for (let i = 0; i < this.partida.tentativas; i++) this.desenharLinha(g, i)
 
@@ -498,6 +500,25 @@ export class CenaPartida implements Cena {
         texto(g, '?', x + passo / 2, vy + 17, '#12100d', { alinhar: 'centro' })
       }
     }
+  }
+
+  /** Explica as luzes logo abaixo do painel, durante toda a partida. */
+  private desenharLegenda(g: CanvasRenderingContext2D): void {
+    const { w } = this.jogo.palco
+    const itens: ['exato' | 'deslocado' | 'nada', string][] = this.modo.soPosicao
+      ? [['exato', 'LUGAR CERTO'], ['nada', 'LUGAR ERRADO']]
+      : [['exato', 'LUGAR CERTO'], ['deslocado', 'LUGAR ERRADO'], ['nada', 'NÃO TEM']]
+    const y = this.m.linhasY + this.partida.tentativas * this.m.linhaH + 4
+    const larguras = itens.map(([, s]) => 12 + larguraTexto(s))
+    const vao = Math.min(16, Math.floor((w - 14 - larguras.reduce((a, b) => a + b, 0)) / (itens.length - 1)))
+    let x = Math.round((w - larguras.reduce((a, b) => a + b, 0) - vao * (itens.length - 1)) / 2)
+    g.fillStyle = 'rgba(8,5,3,0.75)'
+    g.fillRect(6, y, w - 12, LEGENDA - 1)
+    itens.forEach(([tipo, s], i) => {
+      g.drawImage(led(tipo, 9), x, y + 2)
+      texto(g, s, x + 12, y + 3, '#e8e2cc')
+      x += larguras[i] + vao
+    })
   }
 
   private desenharPausa(g: CanvasRenderingContext2D): void {
