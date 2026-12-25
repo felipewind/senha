@@ -357,8 +357,8 @@ export class CenaAjuda implements Cena {
       texto(g, b, x + 20, y + 12, '#a49e8a')
       y += 31
     }
-    legenda('exato', 'QUANTAS CORES', 'NO LUGAR CERTO')
-    legenda('deslocado', 'QUANTAS CORES', 'NO LUGAR ERRADO')
+    legenda('exato', 'COR CERTA,', 'LUGAR CERTO')
+    legenda('deslocado', 'COR CERTA,', 'MAS NO LUGAR ERRADO')
     texto(g, 'O NÚMERO DIZ QUANTAS SÃO,', x, y + 2, '#ffb52a')
     texto(g, 'MAS NÃO QUAIS. DEDUZA!', x, y + 15, '#ffb52a')
 

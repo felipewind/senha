@@ -136,3 +136,16 @@ test('explode quando o relógio zera', async ({ page }) => {
   await expect(page.locator('#anuncio')).toContainText('A bomba explodiu. A senha era azul, rosa, verde, amarelo', { timeout: 15_000 })
   expect(await page.evaluate(() => localStorage.getItem('senha.partida'))).toBeNull()
 })
+
+test('recomeça e sai para o menu direto da partida', async ({ page }) => {
+  await fixarSenha(page)
+  await iniciar(page, 'Técnico')
+  await palpitar(page, todas[0], 0)
+  // O primeiro toque só pede confirmação.
+  await page.getByRole('button', { name: 'Recomeçar', exact: true }).click()
+  await expect(page.locator('#historico li')).toHaveCount(1)
+  await page.getByRole('button', { name: 'Toque de novo para recomeçar' }).click()
+  await expect(page.locator('#historico li')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Sair para o menu' }).click()
+  await expect(page.getByRole('button', { name: 'Continuar partida' })).toBeVisible()
+})

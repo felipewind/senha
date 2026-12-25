@@ -27,7 +27,7 @@ interface Bola {
 }
 
 const PAINEL = 52
-const LEGENDA = 14
+const LINHA_LEGENDA = 12
 const PASSO_LED = 0.24
 const PAUSA_ULTIMO = 0.75
 
@@ -49,6 +49,9 @@ export class CenaPartida implements Cena {
   private readonly duelo: Duelo | null
   private readonly n: number
   private turno: Turno | null = null
+  private readonly legenda: ['exato' | 'deslocado', string][]
+  /** Segundos que faltam para o segundo toque em Recomeçar valer. */
+  private confirmar = 0
   private partida: Partida
   private atual: (Cor | null)[]
   private decorrido = 0
@@ -80,6 +83,9 @@ export class CenaPartida implements Cena {
     this.nivel = nivel
     this.duelo = inicio.duelo ?? null
     this.n = modo.tamanho
+    this.legenda = modo.soPosicao
+      ? [['exato', 'COR NO LUGAR CERTO']]
+      : [['exato', 'COR CERTA, LUGAR CERTO'], ['deslocado', 'COR CERTA, LUGAR ERRADO']]
     this.partida = salva?.partida ?? novaPartida(modo, nivel.tentativas, inicio.senha)
     this.atual = salva?.partida ? [...salva.atual] : this.vazia()
     this.decorrido = salva?.decorrido ?? 0
@@ -119,14 +125,14 @@ export class CenaPartida implements Cena {
     const { w, h } = this.jogo.palco
     const painelY = h - PAINEL
     const n = this.partida.tentativas
-    let sobra = h - (6 + 44 + 4 + n * 20 + 4 + LEGENDA + 36 + 4 + 30 + 4 + PAINEL)
+    let sobra = h - (6 + 42 + 4 + n * 20 + 5 + this.legenda.length * LINHA_LEGENDA + 32 + 4 + 27 + 4 + PAINEL)
     const linhaH = 20 + Math.min(14, Math.max(0, Math.floor(sobra / n)))
     sobra = Math.max(0, sobra - (linhaH - 20) * n)
-    const visorH = 44 + Math.min(16, sobra)
-    sobra -= visorH - 44
-    const paletaH = 36 + Math.min(18, sobra)
-    sobra -= paletaH - 36
-    const acaoH = 30 + Math.min(10, sobra)
+    const acaoH = 27 + Math.min(10, sobra)
+    sobra -= acaoH - 27
+    const paletaH = 32 + Math.min(20, sobra)
+    sobra -= paletaH - 32
+    const visorH = 42 + Math.min(16, sobra)
     const acaoY = painelY - acaoH - 4
     const paletaY = acaoY - paletaH - 4
     const leds = this.n > 4 ? 38 : 66
@@ -150,6 +156,7 @@ export class CenaPartida implements Cena {
       lista.push({ id: 'continuar', rotulo: 'Continuar', x: 30, y, w: w - 60, h: 36, acao: () => this.pausar(false) })
       lista.push({ id: 'menu', rotulo: 'Sair para o menu', x: 30, y: y + 42, w: w - 60, h: 36, acao: () => this.sair() })
     } else if (this.fase === 'jogando') {
+      for (const b of this.atalhos()) lista.push(b)
       lista.push({ id: 'pausa', rotulo: 'Pausar', x: w - 38, y: 6, w: 32, h: m.visorH, acao: () => this.pausar(true) })
       const linha = this.partida.palpites.length
       this.atual.forEach((c, i) => {
@@ -252,6 +259,28 @@ export class CenaPartida implements Cena {
     this.jogo.ir(new CenaPartida(this.jogo, { modo: this.modo, nivel: this.nivel, aoSair: this.inicio.aoSair }), true)
   }
 
+  /** Menu e Recomeçar, no canto do painel, sem precisar pausar antes. */
+  private atalhos(): Botao[] {
+    const { w } = this.jogo.palco
+    const lado = Math.floor((w - 54) / 2)
+    const base = { x: w - lado, w: lado, h: PAINEL / 2 }
+    const y = this.m.painelY
+    const menu: Botao = { ...base, id: 'menu', rotulo: 'Sair para o menu', y, acao: () => this.sair() }
+    // No duelo a senha foi montada por alguém: recomeçar seria perder o turno.
+    if (this.duelo) return [menu]
+    const rotulo = this.confirmar > 0 ? 'Toque de novo para recomeçar' : 'Recomeçar'
+    return [menu, { ...base, id: 'recomecar', rotulo, y: y + PAINEL / 2, acao: () => this.recomecar() }]
+  }
+
+  private recomecar(): void {
+    // Sem nenhum palpite não há o que perder.
+    if (this.confirmar > 0 || !this.partida.palpites.length) return this.deNovo()
+    this.confirmar = 3
+    som.retirar()
+    anunciar('Toque de novo em Recomeçar para trocar a senha e começar do zero.')
+    this.atualizarBotoes()
+  }
+
   private seguir(): void {
     som.menu()
     if (this.turno) this.inicio.aoConcluir?.(this.turno)
@@ -297,6 +326,10 @@ export class CenaPartida implements Cena {
       f.vy += 260 * dt
     }
 
+    if (this.confirmar > 0) {
+      this.confirmar = Math.max(0, this.confirmar - dt)
+      if (this.confirmar === 0) this.atualizarBotoes()
+    }
     if (this.fase === 'jogando') {
       this.decorrido += real
       if (this.resta() <= 0) {
@@ -506,21 +539,12 @@ export class CenaPartida implements Cena {
   private desenharLegenda(g: CanvasRenderingContext2D): void {
     const { w } = this.jogo.palco
     const y = this.m.linhasY + this.partida.tentativas * this.m.linhaH + 4
-    const titulo = this.modo.soPosicao ? 'QUANTAS NO LUGAR CERTO:' : 'QUANTAS NO LUGAR'
-    const itens: ['exato' | 'deslocado', string][] = this.modo.soPosicao
-      ? [['exato', '']]
-      : [['exato', 'CERTO'], ['deslocado', 'ERRADO']]
-    const larguras = itens.map(([, s]) => 12 + (s ? larguraTexto(s) : 0))
-    const total = larguraTexto(titulo) + larguras.reduce((a, b) => a + b + 8, 0)
-    let x = Math.round((w - total) / 2)
+    const x = Math.round((w - 14 - Math.max(...this.legenda.map(([, s]) => larguraTexto(s)))) / 2)
     g.fillStyle = 'rgba(8,5,3,0.75)'
-    g.fillRect(6, y, w - 12, LEGENDA - 1)
-    texto(g, titulo, x, y + 3, '#a49e8a')
-    x += larguraTexto(titulo) + 8
-    itens.forEach(([tipo, s], i) => {
-      g.drawImage(led(tipo, 9), x, y + 2)
-      if (s) texto(g, s, x + 12, y + 3, '#e8e2cc')
-      x += larguras[i] + 8
+    g.fillRect(6, y, w - 12, this.legenda.length * LINHA_LEGENDA)
+    this.legenda.forEach(([tipo, s], i) => {
+      g.drawImage(led(tipo, 9), x, y + 2 + i * LINHA_LEGENDA)
+      texto(g, s, x + 14, y + 3 + i * LINHA_LEGENDA, '#f4efe0')
     })
   }
 
@@ -584,7 +608,7 @@ export class CenaPartida implements Cena {
     tipos.forEach((tipo, k) => {
       const x = w - 21 - k * 28
       const n = acesas.filter((a) => a === tipo).length
-      g.drawImage(led(n ? tipo : 'apagado'), x, cy - 5)
+      g.drawImage(led(n || (passada && !revelando) ? tipo : 'apagado'), x, cy - 5)
       if (passada) texto(g, String(n), x - 12, cy - 7, !n ? '#7d776a' : tipo === 'exato' ? '#8dff7a' : '#ffb52a', { escala: 2, sombra: '#0c0a08' })
     })
   }
@@ -655,16 +679,32 @@ export class CenaPartida implements Cena {
     const meio = 54
     const lado = Math.floor((w - meio) / 2)
     g.drawImage(placa(lado, PAINEL, 0.34), 0, y)
-    g.drawImage(placa(w - lado - meio, PAINEL, 0.34), lado + meio, y)
     g.drawImage(placa(meio, PAINEL, 0.1, true), lado, y)
     const numero = (s: string, x: number) => {
       texto(g, s, x, y + 10, '#e0281a', { escala: 3, alinhar: 'centro', sombra: '#1c0402' })
     }
     numero(String(this.restam()), lado / 2)
     const placar = this.turno && this.fase === 'fim' ? this.turno.duelo.pontos : this.duelo?.pontos
-    numero(placar ? placar.join('-') : this.recorde ? String(this.recorde) : '-', w - lado / 2)
+    if (this.pausada || this.fase === 'fim') {
+      g.drawImage(placa(w - lado - meio, PAINEL, 0.34), lado + meio, y)
+      numero(placar ? placar.join('-') : this.recorde ? String(this.recorde) : '-', w - lado / 2)
+      texto(g, placar ? 'PLACAR' : 'RECORDE', w - lado / 2, y + 39, '#d8d2bc', { alinhar: 'centro', sombra: '#12100d' })
+    } else {
+      const h = PAINEL / 2
+      const livre = this.fase === 'jogando'
+      const item = (id: string, s: string, yb: number, cor: string) => {
+        const aperta = livre && this.jogo.palco.pressionado === id
+        g.drawImage(placa(w - lado - meio, h, livre ? 0.44 : 0.2, aperta), lado + meio, yb)
+        texto(g, s, w - lado / 2, yb + 10 + (aperta ? 1 : 0), livre ? cor : '#7d776a', { alinhar: 'centro', sombra: '#12100d' })
+      }
+      item('menu', 'MENU', y, '#ffe36a')
+      if (!placar) item('recomecar', this.confirmar > 0 ? 'CERTEZA?' : 'RECOMEÇAR', y + h, this.confirmar > 0 ? '#ff6a50' : '#ffe36a')
+      else {
+        g.drawImage(placa(w - lado - meio, h, 0.3), lado + meio, y + h)
+        texto(g, `PLACAR ${placar.join('-')}`, w - lado / 2, y + h + 10, '#d8d2bc', { alinhar: 'centro', sombra: '#12100d' })
+      }
+    }
     texto(g, 'RESTAM', lado / 2, y + 39, '#d8d2bc', { alinhar: 'centro', sombra: '#12100d' })
-    texto(g, this.duelo ? 'PLACAR' : 'RECORDE', w - lado / 2, y + 39, '#d8d2bc', { alinhar: 'centro', sombra: '#12100d' })
 
     const tensao = Math.min(4, Math.floor((1 - this.folga()) * 4.6))
     let exp: Expressao = 'normal'
