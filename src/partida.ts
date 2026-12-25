@@ -1,0 +1,501 @@
+import { chama, encaixe, Fogo, led, parede, pino, placa, rosto, ROSTO, seteSegmentos, type Expressao } from './arte'
+import { menosMovimento, type Cena, type Jogo } from './cenas'
+import { texto } from './fonte'
+import { anunciar, type Botao } from './palco'
+import { lerRecorde, registrar } from './recorde'
+import { CORES, MAX_TENTATIVAS, novaPartida, palpitar, TAMANHO, type Cor, type Partida } from './regras'
+import { som } from './som'
+
+type Fase = 'jogando' | 'revelando' | 'silencio' | 'pavio' | 'explodindo' | 'fim'
+
+interface Fagulha {
+  x: number
+  y: number
+  vx: number
+  vy: number
+  vida: number
+}
+
+interface Bola {
+  x: number
+  y: number
+  r: number
+  atraso: number
+  dura: number
+}
+
+const PAINEL = 52
+const PASSO_LED = 0.24
+const PAUSA_ULTIMO = 0.75
+
+export class CenaPartida implements Cena {
+  private partida: Partida = novaPartida()
+  private atual: (Cor | null)[] = Array(TAMANHO).fill(null)
+  private fase: Fase = 'jogando'
+  private tFase = 0
+  private t = 0
+  private ledsVisiveis = 0
+  private proximoBipe = 1
+  private tremor = 0
+  private clarao = 0
+  private susto = 0
+  private recorde = lerRecorde()
+  private recordeNovo = false
+  private fagulhas: Fagulha[] = []
+  private bolas: Bola[] = []
+  private fundo!: HTMLCanvasElement
+  private fogo!: Fogo
+  private m = { visorH: 44, linhasY: 54, linhaH: 22, paletaY: 0, paletaH: 40, acaoY: 0, acaoH: 30, painelY: 0, colX: 0, passoX: 30, d: 18 }
+
+  constructor(
+    private readonly jogo: Jogo,
+    private readonly aoSair: () => void,
+  ) {
+    document.getElementById('historico')!.replaceChildren()
+    anunciar('Bomba armada. Você tem 10 tentativas.')
+  }
+
+  montar(): void {
+    const { w, h } = this.jogo.palco
+    const painelY = h - PAINEL
+    let sobra = h - (6 + 44 + 4 + 10 * 20 + 6 + 40 + 4 + 30 + 4 + PAINEL)
+    const linhaH = 20 + Math.min(9, Math.max(0, Math.floor(sobra / 10)))
+    sobra = Math.max(0, sobra - (linhaH - 20) * 10)
+    const visorH = 44 + Math.min(16, sobra)
+    sobra -= visorH - 44
+    const paletaH = 40 + Math.min(14, sobra)
+    sobra -= paletaH - 40
+    const acaoH = 30 + Math.min(10, sobra)
+    const acaoY = painelY - acaoH - 4
+    const paletaY = acaoY - paletaH - 4
+    const d = Math.min(linhaH - 3, 24)
+    const passoX = Math.min(34, Math.floor((w - 24 - 26 - 56) / 4))
+    this.m = { visorH, linhasY: 6 + visorH + 4, linhaH, paletaY, paletaH, acaoY, acaoH, painelY, colX: 36, passoX, d }
+    this.fundo = parede(w, h)
+    this.fogo = new Fogo(w, 70)
+    this.atualizarBotoes()
+  }
+
+  // --- Regras de interação --------------------------------------------------
+
+  private atualizarBotoes(): void {
+    const { palco } = this.jogo
+    const { w } = palco
+    const m = this.m
+    const lista: Botao[] = []
+    if (this.fase === 'jogando') {
+      const linha = this.partida.palpites.length
+      this.atual.forEach((c, i) => {
+        lista.push({
+          id: `encaixe${i}`,
+          rotulo: c ? `Encaixe ${i + 1}: ${c}. Retirar` : `Encaixe ${i + 1}: vazio`,
+          x: m.colX + i * m.passoX,
+          y: m.linhasY + linha * m.linhaH,
+          w: m.passoX,
+          h: m.linhaH,
+          inativo: !c,
+          acao: () => this.retirar(i),
+        })
+      })
+      const lp = this.larguraCor()
+      CORES.forEach((c, i) => {
+        lista.push({
+          id: `cor-${c}`,
+          rotulo: `Colocar ${c}`,
+          x: 6 + i * lp,
+          y: m.paletaY,
+          w: lp,
+          h: m.paletaH,
+          inativo: this.atual.includes(c) || !this.atual.includes(null),
+          acao: () => this.colocar(c),
+        })
+      })
+      const la = Math.floor((w - 16) * 0.32)
+      lista.push({ id: 'apagar', rotulo: 'Apagar última cor', x: 6, y: m.acaoY, w: la, h: m.acaoH, inativo: this.atual.every((c) => !c), acao: () => this.apagar() })
+      lista.push({ id: 'cortar', rotulo: 'Cortar o fio', x: 10 + la, y: m.acaoY, w: w - 16 - la, h: m.acaoH, inativo: this.atual.includes(null), acao: () => this.cortar() })
+    }
+    if (this.fase === 'fim') {
+      const y = m.acaoY
+      const lw = Math.floor((w - 16) * 0.62)
+      lista.push({ id: 'denovo', rotulo: 'Jogar de novo', x: 6, y, w: lw, h: m.acaoH, acao: () => this.deNovo() })
+      lista.push({ id: 'menu', rotulo: 'Menu', x: 10 + lw, y, w: w - 16 - lw, h: m.acaoH, acao: () => this.sair() })
+    }
+    palco.botoes(lista)
+  }
+
+  private larguraCor = () => Math.floor((this.jogo.palco.w - 12) / CORES.length)
+
+  private colocar(c: Cor): void {
+    const i = this.atual.indexOf(null)
+    if (this.fase !== 'jogando' || i < 0 || this.atual.includes(c)) return
+    this.atual[i] = c
+    som.encaixar()
+    this.atualizarBotoes()
+  }
+
+  private retirar(i: number): void {
+    if (this.fase !== 'jogando' || !this.atual[i]) return
+    this.atual[i] = null
+    som.retirar()
+    this.atualizarBotoes()
+  }
+
+  private apagar(): void {
+    for (let i = TAMANHO - 1; i >= 0; i--) if (this.atual[i]) return this.retirar(i)
+  }
+
+  private cortar(): void {
+    if (this.fase !== 'jogando' || this.atual.includes(null)) return
+    const cores = this.atual as Cor[]
+    this.partida = palpitar(this.partida, cores)
+    this.atual = Array(TAMANHO).fill(null)
+    this.ledsVisiveis = 0
+    som.cortar()
+    this.faiscar(this.partida.palpites.length - 1, 14)
+    this.mudar('revelando')
+  }
+
+  private mudar(f: Fase): void {
+    this.fase = f
+    this.tFase = 0
+    this.atualizarBotoes()
+  }
+
+  private deNovo(): void {
+    som.menu()
+    this.jogo.ir(new CenaPartida(this.jogo, this.aoSair), true)
+  }
+
+  private sair(): void {
+    som.menu()
+    this.aoSair()
+  }
+
+  tecla(e: KeyboardEvent): void {
+    if (e.key === 'Escape') return this.sair()
+    if (this.fase !== 'jogando') return
+    const n = Number(e.key)
+    if (n >= 1 && n <= CORES.length) this.colocar(CORES[n - 1])
+    else if (e.key === 'Backspace') this.apagar()
+    else if (e.key === 'Enter' && !(document.activeElement instanceof HTMLButtonElement)) this.cortar()
+  }
+
+  // --- Andamento ------------------------------------------------------------
+
+  private leds(i: number): ('exato' | 'deslocado' | 'nada')[] {
+    const { exatos, deslocados } = this.partida.palpites[i].resposta
+    return Array.from({ length: TAMANHO }, (_, k) => (k < exatos ? 'exato' : k < exatos + deslocados ? 'deslocado' : 'nada'))
+  }
+
+  private avancar(dt: number): void {
+    this.t += dt
+    this.tFase += dt
+    this.tremor = Math.max(0, this.tremor - dt * 3)
+    this.clarao = Math.max(0, this.clarao - dt * 2)
+    this.susto = Math.max(0, this.susto - dt)
+    this.fagulhas = this.fagulhas.filter((f) => (f.vida -= dt) > 0)
+    for (const f of this.fagulhas) {
+      f.x += f.vx * dt
+      f.y += f.vy * dt
+      f.vy += 260 * dt
+    }
+
+    if (this.fase === 'jogando') {
+      this.proximoBipe -= dt
+      if (this.proximoBipe <= 0) {
+        const usadas = this.partida.palpites.length
+        som.bipe(usadas < MAX_TENTATIVAS - 1)
+        this.proximoBipe = 2.1 - usadas * 0.18
+      }
+    } else if (this.fase === 'revelando') {
+      const quando = (k: number) => 0.35 + k * PASSO_LED + (k === TAMANHO - 1 ? PAUSA_ULTIMO : 0)
+      if (this.ledsVisiveis < TAMANHO && this.tFase >= quando(this.ledsVisiveis)) {
+        const tipo = this.leds(this.partida.palpites.length - 1)[this.ledsVisiveis++]
+        if (tipo === 'exato') som.ledExato()
+        else if (tipo === 'deslocado') som.ledDeslocado()
+        else som.ledNada()
+      }
+      if (this.tFase >= quando(TAMANHO - 1) + 0.35) this.concluirPalpite()
+    } else if (this.fase === 'silencio' && this.tFase > 1) {
+      som.desarmar()
+      this.recordeNovo = registrar(this.partida.palpites.length)
+      this.recorde = lerRecorde() ?? this.partida.palpites.length
+      this.mudar('fim')
+      anunciar(`Bomba desarmada em ${this.partida.palpites.length} tentativas. A senha era ${this.partida.senha.join(', ')}.`)
+    } else if (this.fase === 'pavio' && this.tFase > 0.9) {
+      this.explodir()
+    } else if (this.fase === 'explodindo' && this.tFase > 2.1) {
+      this.mudar('fim')
+      anunciar(`A bomba explodiu. A senha era ${this.partida.senha.join(', ')}.`)
+    }
+  }
+
+  private concluirPalpite(): void {
+    const { palpites, estado } = this.partida
+    const { cores, resposta } = palpites[palpites.length - 1]
+    const frase = `${cores.join(', ')}: ${resposta.exatos} no lugar certo, ${resposta.deslocados} fora do lugar`
+    const li = document.createElement('li')
+    li.textContent = frase
+    document.getElementById('historico')!.append(li)
+
+    if (estado === 'desarmada') return this.mudar('silencio')
+    som.erro()
+    this.tremor = 1
+    this.susto = 0.9
+    this.faiscar(palpites.length - 1, 22)
+    if (estado === 'explodiu') {
+      som.pavio()
+      return this.mudar('pavio')
+    }
+    const restam = MAX_TENTATIVAS - palpites.length
+    anunciar(`${frase}. ${restam === 1 ? 'Último fio!' : `Restam ${restam} tentativas.`}`)
+    this.proximoBipe = 0.8
+    this.mudar('jogando')
+  }
+
+  private faiscar(linha: number, n: number): void {
+    const x = this.fimDosEncaixes() + 5
+    const y = this.m.linhasY + (linha + 0.5) * this.m.linhaH
+    for (let i = 0; i < n; i++)
+      this.fagulhas.push({ x, y, vx: (Math.random() - 0.5) * 190, vy: -Math.random() * 130, vida: 0.2 + Math.random() * 0.5 })
+  }
+
+  private explodir(): void {
+    const { w, h } = this.jogo.palco
+    som.explodir()
+    this.clarao = 1
+    this.tremor = 3
+    this.bolas = Array.from({ length: 46 }, (_, i) => {
+      const ang = Math.random() * Math.PI * 2
+      const dist = Math.sqrt(i / 46)
+      return {
+        x: w / 2 + Math.cos(ang) * dist * w * 0.6,
+        y: h * 0.42 + Math.sin(ang) * dist * h * 0.5,
+        r: 26 + Math.random() * 40,
+        atraso: dist * 0.7 + Math.random() * 0.2,
+        dura: 0.7 + Math.random() * 0.6,
+      }
+    })
+    this.mudar('explodindo')
+  }
+
+  // --- Desenho --------------------------------------------------------------
+
+  private fimDosEncaixes = () => this.m.colX + this.m.passoX * TAMANHO
+
+  desenhar(g: CanvasRenderingContext2D, dt: number): void {
+    this.avancar(dt)
+    const { w, h } = this.jogo.palco
+    const m = this.m
+    const calmo = menosMovimento()
+    const explodiu = this.partida.estado === 'explodiu' && this.fase === 'fim'
+
+    g.save()
+    if (this.tremor > 0 && !calmo) {
+      const f = this.tremor * 3
+      g.translate(Math.round((Math.random() - 0.5) * f), Math.round((Math.random() - 0.5) * f))
+    }
+    g.drawImage(this.fundo, 0, 0)
+    this.desenharVisor(g)
+    g.drawImage(placa(w - 12, m.linhaH * MAX_TENTATIVAS + 4, 0.26), 6, m.linhasY - 2)
+    for (let i = 0; i < MAX_TENTATIVAS; i++) this.desenharLinha(g, i)
+
+    if (this.fase === 'fim') this.desenharFim(g, dt, explodiu)
+    else this.desenharControles(g)
+
+    for (const f of this.fagulhas) {
+      g.fillStyle = f.vida > 0.35 ? '#fff6c0' : f.vida > 0.18 ? '#ffb028' : '#c23a07'
+      g.fillRect(Math.round(f.x), Math.round(f.y), 2, 2)
+    }
+
+    if (this.fase === 'explodindo') {
+      for (const b of this.bolas) {
+        const idade = (this.tFase - b.atraso) / b.dura
+        if (idade < 0 || idade >= 1) continue
+        const c = chama(b.r * (0.5 + Math.min(1, idade * 2.5) * 0.6), idade)
+        g.drawImage(c, Math.round(b.x - c.width / 2), Math.round(b.y - c.height / 2 - idade * 14))
+      }
+    }
+    g.restore()
+
+    this.desenharPainel(g)
+
+    const ultimo = this.fase === 'jogando' && this.partida.palpites.length === MAX_TENTATIVAS - 1
+    if (ultimo || this.fase === 'pavio') {
+      const a = calmo ? 0.14 : 0.1 + 0.12 * Math.max(0, Math.sin(this.t * 6))
+      g.fillStyle = `rgba(255,0,0,${a.toFixed(3)})`
+      g.fillRect(0, 0, w, h)
+    }
+    if (this.clarao > 0 && !calmo) {
+      g.fillStyle = `rgba(255,244,214,${this.clarao.toFixed(3)})`
+      g.fillRect(0, 0, w, h)
+    }
+  }
+
+  private desenharVisor(g: CanvasRenderingContext2D): void {
+    const { w } = this.jogo.palco
+    const { visorH } = this.m
+    g.drawImage(placa(w - 12, visorH, 0.4), 6, 6)
+
+    // Contador vermelho.
+    const vy = 6 + Math.floor((visorH - 32) / 2)
+    g.drawImage(placa(52, 32, 0.02, true), 12, vy)
+    const restam = MAX_TENTATIVAS - this.partida.palpites.length
+    seteSegmentos(g, restam >= 10 ? 1 : 0, 18, vy + 5, 16, 22)
+    seteSegmentos(g, restam % 10, 41, vy + 5, 16, 22)
+
+    // Cofre com a senha.
+    const aberto = this.fase === 'fim'
+    const cw = w - 12 - 52 - 24
+    const cx = 72
+    const ultimo = this.fase === 'jogando' && restam === 1
+    texto(g, aberto ? 'COFRE ABERTO' : ultimo ? 'ÚLTIMO FIO!' : 'COFRE LACRADO', cx + cw / 2, vy - 2, aberto ? '#a8ff9a' : ultimo ? '#ffe36a' : '#e8e2cc', { alinhar: 'centro', sombra: '#12100d' })
+    g.drawImage(placa(cw, 24, 0.08, true), cx, vy + 9)
+    const passo = Math.floor((cw - 6) / TAMANHO)
+    for (let i = 0; i < TAMANHO; i++) {
+      const x = cx + 3 + i * passo
+      if (aberto) g.drawImage(pino(this.partida.senha[i], 18), x + Math.floor((passo - 18) / 2), vy + 12)
+      else {
+        g.drawImage(placa(passo - 2, 18, 0.5), x + 1, vy + 12)
+        texto(g, '?', x + passo / 2, vy + 17, '#12100d', { alinhar: 'centro' })
+      }
+    }
+  }
+
+  private desenharLinha(g: CanvasRenderingContext2D, i: number): void {
+    const { w } = this.jogo.palco
+    const m = this.m
+    const y = m.linhasY + i * m.linhaH
+    const cy = y + Math.floor(m.linhaH / 2)
+    const usadas = this.partida.palpites.length
+    const ativa = i === usadas && this.fase === 'jogando'
+    const passada = i < usadas
+
+    if (ativa) {
+      g.fillStyle = 'rgba(255,150,30,0.17)'
+      g.fillRect(8, y, w - 16, m.linhaH)
+      if (Math.floor(this.t * 2.5) % 2 === 0) texto(g, '>', 10, cy - 3, '#ffe36a')
+    }
+    texto(g, String(i + 1), 32, cy - 3, ativa ? '#ffe36a' : passada ? '#b9b29c' : '#6f6a5c', { alinhar: 'dir' })
+
+    // O fio atravessa a linha e fica cortado depois do palpite.
+    const fim = this.fimDosEncaixes()
+    g.fillStyle = '#120303'
+    g.fillRect(m.colX, cy - 2, fim - m.colX, 5)
+    g.fillStyle = passada ? '#4a1410' : '#b01c14'
+    g.fillRect(m.colX, cy - 1, fim - m.colX, 3)
+    g.fillStyle = passada ? '#6b241c' : '#ff6a50'
+    g.fillRect(m.colX, cy - 1, fim - m.colX, 1)
+    if (passada) {
+      g.fillStyle = '#d98a3a'
+      g.fillRect(fim - 2, cy - 3, 2, 2)
+      g.fillRect(fim + 7, cy + 1, 2, 2)
+    } else {
+      g.fillStyle = '#b01c14'
+      g.fillRect(fim, cy - 1, 10, 3)
+      g.fillStyle = '#ff6a50'
+      g.fillRect(fim, cy - 1, 10, 1)
+    }
+
+    for (let k = 0; k < TAMANHO; k++) {
+      const x = m.colX + k * m.passoX + Math.floor((m.passoX - m.d) / 2)
+      const cor = passada ? this.partida.palpites[i].cores[k] : ativa ? this.atual[k] : null
+      g.drawImage(encaixe(m.d, ativa), x, cy - Math.floor(m.d / 2))
+      if (cor) g.drawImage(pino(cor, m.d - 2), x + 1, cy - Math.floor(m.d / 2) + 1)
+    }
+
+    const tipos = passada ? this.leds(i) : []
+    const revelando = i === usadas - 1 && this.fase === 'revelando'
+    const espaco = w - 10 - (fim + 11)
+    const passoLed = Math.min(14, Math.floor(espaco / TAMANHO))
+    for (let k = 0; k < TAMANHO; k++) {
+      const aceso = passada && (!revelando || k < this.ledsVisiveis)
+      g.drawImage(led(aceso ? tipos[k] : 'apagado'), w - 10 - (TAMANHO - k) * passoLed, cy - 5)
+    }
+  }
+
+  private desenharControles(g: CanvasRenderingContext2D): void {
+    const { w, pressionado } = this.jogo.palco
+    const m = this.m
+    const livre = this.fase === 'jogando'
+    const lp = this.larguraCor()
+    CORES.forEach((c, i) => {
+      const x = 6 + i * lp
+      const usada = this.atual.includes(c)
+      const aperta = pressionado === `cor-${c}` && !usada
+      g.drawImage(placa(lp - 2, m.paletaH, usada ? 0.14 : 0.36, aperta), x + 1, m.paletaY)
+      const d = 28
+      const px = x + Math.floor((lp - d) / 2)
+      const py = m.paletaY + Math.floor((m.paletaH - d) / 2) + (aperta ? 1 : 0)
+      if (usada) g.drawImage(encaixe(d), px, py)
+      else {
+        g.globalAlpha = livre ? 1 : 0.45
+        g.drawImage(pino(c, d), px, py)
+        g.globalAlpha = 1
+      }
+    })
+    const la = Math.floor((w - 16) * 0.32)
+    this.botao(g, 'apagar', 'APAGAR', 6, la, livre && this.atual.some(Boolean), 1)
+    this.botao(g, 'cortar', 'CORTAR FIO', 10 + la, w - 16 - la, livre && !this.atual.includes(null), 2)
+  }
+
+  private botao(g: CanvasRenderingContext2D, id: string, s: string, x: number, w: number, ativo: boolean, escala: number): void {
+    const { acaoY: y, acaoH: h } = this.m
+    const aperta = ativo && this.jogo.palco.pressionado === id
+    g.drawImage(placa(w, h, ativo ? 0.44 : 0.18, aperta), x, y)
+    const cor = !ativo ? '#7d776a' : escala === 2 ? '#ffe36a' : '#f4efe0'
+    texto(g, s, x + w / 2, y + Math.floor((h - 7 * escala) / 2) + (aperta ? 1 : 0), cor, { alinhar: 'centro', escala, sombra: '#0c0a08' })
+  }
+
+  private desenharFim(g: CanvasRenderingContext2D, dt: number, explodiu: boolean): void {
+    const { w } = this.jogo.palco
+    const m = this.m
+    if (explodiu) {
+      g.fillStyle = 'rgba(10,3,0,0.45)'
+      g.fillRect(0, m.linhasY - 2, w, m.linhaH * MAX_TENTATIVAS + 4)
+      this.fogo.desenhar(g, 0, m.acaoY + m.acaoH + 4 - 70, menosMovimento() ? 0 : dt)
+    }
+    const n = this.partida.palpites.length
+    const y = m.paletaY + Math.floor((m.paletaH - 36) / 2)
+    if (!explodiu) g.drawImage(placa(w - 12, m.paletaH, 0.16), 6, m.paletaY)
+    texto(g, explodiu ? 'VOCÊ EXPLODIU' : 'BOMBA DESARMADA', w / 2, y + 5, explodiu ? '#ffe36a' : '#8dff7a', { escala: 2, alinhar: 'centro', sombra: '#120402' })
+    const linha = explodiu
+      ? 'A SENHA ESTAVA NO COFRE'
+      : this.recordeNovo
+        ? `NOVO RECORDE: ${n} ${n === 1 ? 'TENTATIVA' : 'TENTATIVAS'}!`
+        : `EM ${n} ${n === 1 ? 'TENTATIVA' : 'TENTATIVAS'}`
+    texto(g, linha, w / 2, y + 26, '#f4efe0', { alinhar: 'centro', sombra: '#120402' })
+    const lw = Math.floor((w - 16) * 0.62)
+    this.botao(g, 'denovo', 'DE NOVO', 6, lw, true, 2)
+    this.botao(g, 'menu', 'MENU', 10 + lw, w - 16 - lw, true, 1)
+  }
+
+  private desenharPainel(g: CanvasRenderingContext2D): void {
+    const { w } = this.jogo.palco
+    const y = this.m.painelY
+    const meio = 54
+    const lado = Math.floor((w - meio) / 2)
+    g.drawImage(placa(lado, PAINEL, 0.34), 0, y)
+    g.drawImage(placa(w - lado - meio, PAINEL, 0.34), lado + meio, y)
+    g.drawImage(placa(meio, PAINEL, 0.1, true), lado, y)
+    const numero = (s: string, x: number) => {
+      texto(g, s, x, y + 10, '#e0281a', { escala: 3, alinhar: 'centro', sombra: '#1c0402' })
+    }
+    const vez = Math.min(MAX_TENTATIVAS, this.partida.palpites.length + (this.fase === 'jogando' ? 1 : 0))
+    numero(String(vez), lado / 2)
+    numero(this.recorde ? String(this.recorde) : '-', w - lado / 2)
+    texto(g, 'TENTATIVA', lado / 2, y + 39, '#d8d2bc', { alinhar: 'centro', sombra: '#12100d' })
+    texto(g, 'RECORDE', w - lado / 2, y + 39, '#d8d2bc', { alinhar: 'centro', sombra: '#12100d' })
+
+    const usadas = this.partida.palpites.length
+    const tensao = usadas === 0 ? 0 : Math.min(4, 1 + Math.floor((usadas - 1) / 2.6))
+    let exp: Expressao = 'normal'
+    if (this.partida.estado === 'explodiu' && (this.fase === 'explodindo' || this.fase === 'fim')) exp = 'fuligem'
+    else if (this.partida.estado === 'desarmada' && this.fase === 'fim') exp = 'alivio'
+    else if (this.susto > 0 || this.fase === 'pavio') exp = 'susto'
+    const olhar = this.fase === 'revelando' ? 1 : [0, 0, -1, 0, 1, 0][Math.floor(this.t / 1.3) % 6]
+    const piscando = exp !== 'susto' && this.t % 3.1 < 0.12
+    const f = rosto(tensao, olhar, piscando, exp)
+    g.drawImage(f, lado + Math.floor((meio - ROSTO.w) / 2), y + PAINEL - ROSTO.h - 2)
+  }
+}

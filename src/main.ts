@@ -1,0 +1,68 @@
+import './style.css'
+import { menosMovimento, type Cena, type Jogo } from './cenas'
+import { Palco } from './palco'
+import { acordarSom } from './som'
+import { CenaAbertura } from './telas'
+
+const palco = new Palco(() => cena.montar())
+
+/** A imagem antiga escorre em colunas e revela a cena nova. */
+class Derretimento {
+  private readonly foto = document.createElement('canvas')
+  private readonly colunas: number[] = []
+
+  constructor(tela: HTMLCanvasElement) {
+    this.foto.width = tela.width
+    this.foto.height = tela.height
+    this.foto.getContext('2d')!.drawImage(tela, 0, 0)
+    let atraso = Math.random() * 16
+    for (let x = 0; x < tela.width; x += 2) {
+      atraso = Math.min(16, Math.max(0, atraso + (Math.random() - 0.5) * 9))
+      this.colunas.push(-atraso)
+    }
+  }
+
+  desenhar(g: CanvasRenderingContext2D, dt: number): boolean {
+    let falta = false
+    const { width, height } = this.foto
+    this.colunas.forEach((y, i) => {
+      const novo = y + dt * (y < 0 ? 40 : 60 + Math.min(y, 40) * 11)
+      this.colunas[i] = novo
+      if (novo >= height) return
+      falta = true
+      const d = Math.max(0, Math.floor(novo))
+      const largura = Math.min(2, width - i * 2)
+      g.drawImage(this.foto, i * 2, 0, largura, height - d, i * 2, d, largura, height - d)
+    })
+    return falta
+  }
+}
+
+let cena: Cena
+let derretendo: Derretimento | null = null
+
+const jogo: Jogo = {
+  palco,
+  ir(nova, derreter = false) {
+    derretendo = derreter && !menosMovimento() ? new Derretimento(palco.g.canvas) : null
+    cena = nova
+    cena.montar()
+  },
+}
+jogo.ir(new CenaAbertura(jogo))
+
+window.addEventListener('pointerdown', acordarSom)
+window.addEventListener('keydown', (e) => {
+  acordarSom()
+  if (!e.ctrlKey && !e.metaKey && !e.altKey) cena.tecla?.(e)
+})
+
+let antes = performance.now()
+function quadro(agora: number): void {
+  const dt = Math.min(0.05, (agora - antes) / 1000)
+  antes = agora
+  cena.desenhar(palco.g, dt)
+  if (derretendo && !derretendo.desenhar(palco.g, dt)) derretendo = null
+  requestAnimationFrame(quadro)
+}
+requestAnimationFrame(quadro)
