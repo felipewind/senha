@@ -129,7 +129,7 @@ export class CenaPartida implements Cena {
     const acaoH = 30 + Math.min(10, sobra)
     const acaoY = painelY - acaoH - 4
     const paletaY = acaoY - paletaH - 4
-    const leds = this.n > 4 ? 48 : 60
+    const leds = this.n > 4 ? 38 : 66
     const passoX = Math.min(34, Math.floor((w - 46 - leds) / this.n))
     const d = Math.min(linhaH - 3, 28, passoX - 2)
     this.m = { visorH, linhasY: 6 + visorH + 4, linhaH, paletaY, paletaH, acaoY, acaoH, painelY, colX: 36, passoX, d }
@@ -505,19 +505,22 @@ export class CenaPartida implements Cena {
   /** Explica as luzes logo abaixo do painel, durante toda a partida. */
   private desenharLegenda(g: CanvasRenderingContext2D): void {
     const { w } = this.jogo.palco
-    const itens: ['exato' | 'deslocado' | 'nada', string][] = this.modo.soPosicao
-      ? [['exato', 'LUGAR CERTO'], ['nada', 'LUGAR ERRADO']]
-      : [['exato', 'LUGAR CERTO'], ['deslocado', 'LUGAR ERRADO'], ['nada', 'NÃO TEM']]
     const y = this.m.linhasY + this.partida.tentativas * this.m.linhaH + 4
-    const larguras = itens.map(([, s]) => 12 + larguraTexto(s))
-    const vao = Math.min(16, Math.floor((w - 14 - larguras.reduce((a, b) => a + b, 0)) / (itens.length - 1)))
-    let x = Math.round((w - larguras.reduce((a, b) => a + b, 0) - vao * (itens.length - 1)) / 2)
+    const titulo = this.modo.soPosicao ? 'QUANTAS NO LUGAR CERTO:' : 'QUANTAS NO LUGAR'
+    const itens: ['exato' | 'deslocado', string][] = this.modo.soPosicao
+      ? [['exato', '']]
+      : [['exato', 'CERTO'], ['deslocado', 'ERRADO']]
+    const larguras = itens.map(([, s]) => 12 + (s ? larguraTexto(s) : 0))
+    const total = larguraTexto(titulo) + larguras.reduce((a, b) => a + b + 8, 0)
+    let x = Math.round((w - total) / 2)
     g.fillStyle = 'rgba(8,5,3,0.75)'
     g.fillRect(6, y, w - 12, LEGENDA - 1)
+    texto(g, titulo, x, y + 3, '#a49e8a')
+    x += larguraTexto(titulo) + 8
     itens.forEach(([tipo, s], i) => {
       g.drawImage(led(tipo, 9), x, y + 2)
-      texto(g, s, x + 12, y + 3, '#e8e2cc')
-      x += larguras[i] + vao
+      if (s) texto(g, s, x + 12, y + 3, '#e8e2cc')
+      x += larguras[i] + 8
     })
   }
 
@@ -574,18 +577,16 @@ export class CenaPartida implements Cena {
       if (cor) g.drawImage(pino(cor, m.d - 2), x + 1, cy - Math.floor(m.d / 2) + 1)
     }
 
-    const tipos = passada ? this.leds(i) : []
+    // Um número por tipo de luz. Uma fileira de luzes parecia indicar a posição de cada cor.
     const revelando = i === usadas - 1 && this.fase === 'revelando'
-    // Com seis cores as luzes ficam em duas fileiras de três, como no tabuleiro.
-    const duas = this.n > 4
-    const colunas = duas ? this.n / 2 : this.n
-    const passoLed = duas ? 11 : Math.min(14, Math.floor((w - 21 - fim) / colunas))
-    for (let k = 0; k < this.n; k++) {
-      const aceso = passada && (!revelando || k < this.ledsVisiveis)
-      const x = w - 10 - (colunas - (k % colunas)) * passoLed
-      const ly = duas ? cy - 10 + Math.floor(k / colunas) * 10 : cy - 5
-      g.drawImage(led(aceso ? tipos[k] : 'apagado', duas ? 9 : 11), x, ly)
-    }
+    const acesas = passada ? this.leds(i).slice(0, revelando ? this.ledsVisiveis : undefined) : []
+    const tipos = this.modo.soPosicao ? (['exato'] as const) : (['deslocado', 'exato'] as const)
+    tipos.forEach((tipo, k) => {
+      const x = w - 21 - k * 28
+      const n = acesas.filter((a) => a === tipo).length
+      g.drawImage(led(n ? tipo : 'apagado'), x, cy - 5)
+      if (passada) texto(g, String(n), x - 12, cy - 7, !n ? '#7d776a' : tipo === 'exato' ? '#8dff7a' : '#ffb52a', { escala: 2, sombra: '#0c0a08' })
+    })
   }
 
   private desenharControles(g: CanvasRenderingContext2D): void {
