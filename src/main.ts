@@ -1,7 +1,7 @@
 import './style.css'
 import { menosMovimento, type Cena, type Jogo } from './cenas'
 import { Palco } from './palco'
-import { acordarSom } from './som'
+import { acordarSom, dormirSom } from './som'
 import { CenaAbertura } from './telas'
 
 const palco = new Palco(() => cena.montar())
@@ -55,6 +55,13 @@ window.addEventListener('pointerdown', acordarSom)
 window.addEventListener('keydown', (e) => {
   acordarSom()
   if (!e.ctrlKey && !e.metaKey && !e.altKey) cena.tecla?.(e)
+})
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    cena.esconder?.()
+    dormirSom()
+  } else acordarSom()
 })
 
 let antes = performance.now()

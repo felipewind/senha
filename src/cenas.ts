@@ -5,6 +5,8 @@ export interface Cena {
   montar(): void
   desenhar(g: CanvasRenderingContext2D, dt: number): void
   tecla?(e: KeyboardEvent): void
+  /** O app saiu da tela. */
+  esconder?(): void
 }
 
 export interface Jogo {

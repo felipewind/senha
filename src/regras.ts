@@ -2,7 +2,6 @@ export const CORES = ['amarelo', 'laranja', 'vermelho', 'azul', 'verde', 'rosa']
 export type Cor = (typeof CORES)[number]
 
 export const TAMANHO = 4
-export const MAX_TENTATIVAS = 10
 
 export interface Resposta {
   /** Cor certa na posição certa (pino preto do manual). */
@@ -19,6 +18,7 @@ export interface Palpite {
 export interface Partida {
   senha: Cor[]
   palpites: Palpite[]
+  tentativas: number
   estado: 'jogando' | 'desarmada' | 'explodiu'
 }
 
@@ -49,9 +49,9 @@ export function responder(senha: readonly Cor[], palpite: readonly Cor[]): Respo
   return { exatos, deslocados: presentes - exatos }
 }
 
-export function novaPartida(senha: Cor[] = sortearSenha()): Partida {
+export function novaPartida(tentativas: number, senha: Cor[] = sortearSenha()): Partida {
   validar(senha)
-  return { senha, palpites: [], estado: 'jogando' }
+  return { senha, tentativas, palpites: [], estado: 'jogando' }
 }
 
 export function palpitar(partida: Partida, cores: Cor[]): Partida {
@@ -62,8 +62,12 @@ export function palpitar(partida: Partida, cores: Cor[]): Partida {
   const estado =
     resposta.exatos === TAMANHO
       ? 'desarmada'
-      : palpites.length >= MAX_TENTATIVAS
+      : palpites.length >= partida.tentativas
         ? 'explodiu'
         : 'jogando'
   return { ...partida, palpites, estado }
+}
+
+export function esgotarTempo(partida: Partida): Partida {
+  return partida.estado === 'jogando' ? { ...partida, estado: 'explodiu' } : partida
 }

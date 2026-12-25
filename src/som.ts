@@ -1,8 +1,12 @@
 // Efeitos sintetizados na hora, com timbre simples de placa de som antiga.
+import { Musica } from './musica'
+
 let ctx: AudioContext | null = null
 let saida: GainNode | null = null
 const CHAVE = 'senha.som'
 let ligado = ler()
+let musica: Musica | null = null
+let querMusica = false
 
 function ler(): boolean {
   try {
@@ -22,6 +26,7 @@ export function alternarSom(): boolean {
     // Sem armazenamento, a escolha vale só até fechar.
   }
   if (saida) saida.gain.value = ligado ? 0.5 : 0
+  atualizarMusica()
   return ligado
 }
 
@@ -33,8 +38,25 @@ export function acordarSom(): void {
     saida = ctx.createGain()
     saida.gain.value = ligado ? 0.5 : 0
     saida.connect(ctx.destination)
+    musica = new Musica(ctx, saida)
   }
-  if (ctx.state === 'suspended') void ctx.resume()
+  if (ctx.state !== 'running') void ctx.resume()
+  atualizarMusica()
+}
+
+/** Fora da tela o jogo fica mudo. */
+export function dormirSom(): void {
+  void ctx?.suspend()
+}
+
+function atualizarMusica(): void {
+  if (querMusica && ligado) musica?.tocar()
+  else musica?.parar()
+}
+
+export function tocarMusica(sim: boolean): void {
+  querMusica = sim
+  atualizarMusica()
 }
 
 function nota(freq: number, dur: number, vol = 0.2, tipo: OscillatorType = 'square', fim = freq, atraso = 0): void {
@@ -104,6 +126,11 @@ export const som = {
     vibrar([40, 30, 60])
   },
   bipe: (grave: boolean) => nota(grave ? 980 : 1320, 0.05, 0.1),
+  coracao: () => {
+    nota(62, 0.14, 0.7, 'sine', 40)
+    nota(54, 0.16, 0.55, 'sine', 34, 0.2)
+    vibrar([18, 160, 12])
+  },
   desarmar: () => {
     ;[262, 330, 392, 523, 659].forEach((f, i) => {
       nota(f, 0.28, 0.16, 'square', f, i * 0.11)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CORES, MAX_TENTATIVAS, novaPartida, palpitar, responder, sortearSenha, type Cor } from '../src/regras'
+import { CORES, esgotarTempo, novaPartida, palpitar, responder, sortearSenha, type Cor } from '../src/regras'
 
 // Exemplo da página 2 do manual: senha vermelho, azul, rosa, amarelo.
 const SENHA: Cor[] = ['vermelho', 'azul', 'rosa', 'amarelo']
@@ -42,15 +42,15 @@ describe('partida', () => {
   const errado: Cor[] = ['verde', 'laranja', 'azul', 'rosa']
 
   it('desarma ao acertar', () => {
-    const p = palpitar(palpitar(novaPartida(SENHA), errado), SENHA)
+    const p = palpitar(palpitar(novaPartida(10, SENHA), errado), SENHA)
     expect(p.estado).toBe('desarmada')
     expect(p.palpites).toHaveLength(2)
     expect(() => palpitar(p, errado)).toThrow()
   })
 
   it('explode só na última tentativa', () => {
-    let p = novaPartida(SENHA)
-    for (let i = 1; i <= MAX_TENTATIVAS; i++) {
+    let p = novaPartida(10, SENHA)
+    for (let i = 1; i <= 10; i++) {
       expect(p.estado).toBe('jogando')
       p = palpitar(p, errado)
     }
@@ -58,13 +58,18 @@ describe('partida', () => {
   })
 
   it('acertar na última tentativa desarma', () => {
-    let p = novaPartida(SENHA)
-    for (let i = 1; i < MAX_TENTATIVAS; i++) p = palpitar(p, errado)
+    let p = novaPartida(10, SENHA)
+    for (let i = 1; i < 10; i++) p = palpitar(p, errado)
     expect(palpitar(p, SENHA).estado).toBe('desarmada')
   })
 
+  it('explode quando o tempo acaba, mas não depois de desarmada', () => {
+    expect(esgotarTempo(novaPartida(8, SENHA)).estado).toBe('explodiu')
+    expect(esgotarTempo(palpitar(novaPartida(8, SENHA), SENHA)).estado).toBe('desarmada')
+  })
+
   it('recusa cores repetidas ou faltando', () => {
-    const p = novaPartida(SENHA)
+    const p = novaPartida(10, SENHA)
     expect(() => palpitar(p, ['azul', 'azul', 'rosa', 'verde'])).toThrow()
     expect(() => palpitar(p, CORES.slice(0, 3))).toThrow()
   })

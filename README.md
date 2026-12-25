@@ -6,13 +6,21 @@ Descubra a senha de quatro cores antes que a bomba exploda. Jogo de dedução pa
 
 ## Como jogar
 
-A senha tem 4 cores diferentes, entre 6. Você tem 10 tentativas. Depois de cada palpite as luzes respondem:
+A senha tem 4 cores diferentes, entre 6. A bomba explode quando acabam as tentativas ou o tempo.
+
+| Nível | Tentativas | Tempo |
+| --- | --- | --- |
+| Só vim olhar | 10 | Sem limite |
+| Sei o que faço | 8 | 5 minutos |
+| Me dê o alicate | 6 | 3 minutos |
+
+Depois de cada palpite as luzes respondem:
 
 - **LED verde cheio:** cor certa no lugar certo.
 - **Anel âmbar:** cor certa no lugar errado.
 - **Apagado:** cor que não está na senha.
 
-No teclado: `1` a `6` colocam as cores, `Backspace` apaga, `Enter` corta o fio e `Esc` volta ao menu.
+No teclado: `1` a `6` colocam as cores, `Backspace` apaga, `Enter` corta o fio e `Esc` pausa.
 
 ## Desenvolvimento
 

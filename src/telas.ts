@@ -3,10 +3,12 @@ import { menosMovimento, type Cena, type Jogo } from './cenas'
 import { CenaPartida } from './partida'
 import { texto } from './fonte'
 import { anunciar, type Botao } from './palco'
-import { lerRecorde } from './recorde'
-import { alternarSom, som, somLigado } from './som'
+import { lerPartida, lerRecorde, type Salva } from './guarda'
+import { NIVEIS, relogio, type Nivel } from './niveis'
+import { alternarSom, som, somLigado, tocarMusica } from './som'
 
 const VERSAO = __VERSAO__
+const RODAPE = 20
 
 export class CenaAbertura implements Cena {
   private t = 0
@@ -58,68 +60,51 @@ export class CenaAbertura implements Cena {
   }
 }
 
-function fundo(g: CanvasRenderingContext2D, img: HTMLCanvasElement): void {
-  g.drawImage(img, 0, 0)
+interface Item extends Botao {
+  texto: string
+  nota?: string
 }
 
-export class CenaMenu implements Cena {
-  private t = 0
-  private escolhido = 0
+/** Lista de opções grandes sobre a parede, com fogo embaixo e a bomba como cursor. */
+abstract class CenaLista implements Cena {
+  protected t = 0
+  protected escolhido = 0
+  protected itens: Item[] = []
   private parede!: HTMLCanvasElement
   private fogo!: Fogo
-  private itens: (Botao & { texto: string })[] = []
 
-  constructor(private readonly jogo: Jogo) {}
+  constructor(protected readonly jogo: Jogo) {}
+
+  protected abstract opcoes(): Omit<Item, 'x' | 'y' | 'w' | 'h'>[]
+  protected abstract cabecalho(g: CanvasRenderingContext2D, w: number, h: number): void
+  protected passo = 34
+  protected inicio = 0.42
 
   montar(): void {
     const { palco } = this.jogo
+    tocarMusica(true)
     this.parede = parede(palco.w, palco.h)
-    this.fogo = new Fogo(palco.w, 110)
-    this.itens = [
-      { id: 'jogar', texto: 'DESARMAR BOMBA', rotulo: 'Desarmar bomba', acao: () => this.jogar() },
-      { id: 'ajuda', texto: 'COMO JOGAR', rotulo: 'Como jogar', acao: () => this.ajuda() },
-      {
-        id: 'som',
-        texto: somLigado() ? 'SOM: LIGADO' : 'SOM: DESLIGADO',
-        rotulo: somLigado() ? 'Desligar som' : 'Ligar som',
-        acao: () => {
-          alternarSom()
-          som.menu()
-          this.montar()
-        },
-      },
-    ].map((b, i) => ({ ...b, x: 20, y: Math.round(palco.h * 0.42) + i * 34, w: palco.w - 40, h: 32 }))
+    const y0 = Math.round(palco.h * this.inicio)
+    this.itens = this.opcoes().map((b, i) => ({ ...b, x: 10, y: y0 + i * this.passo, w: palco.w - 20, h: this.passo - 2 }))
+    const livre = palco.h - RODAPE - (y0 + this.itens.length * this.passo)
+    this.fogo = new Fogo(palco.w, Math.max(36, Math.min(110, livre + 10)))
     palco.botoes(this.itens)
   }
 
-  private jogar(): void {
-    som.menu()
-    this.jogo.ir(new CenaPartida(this.jogo, () => this.jogo.ir(new CenaMenu(this.jogo), true)), true)
-  }
-
-  private ajuda(): void {
-    som.menu()
-    this.jogo.ir(new CenaAjuda(this.jogo))
-  }
-
   tecla(e: KeyboardEvent): void {
-    const passo = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
-    if (!passo) return
+    const d = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+    if (!d) return
     e.preventDefault()
-    this.escolhido = (this.escolhido + passo + this.itens.length) % this.itens.length
+    this.escolhido = (this.escolhido + d + this.itens.length) % this.itens.length
     document.querySelector<HTMLButtonElement>(`[data-id="${this.itens[this.escolhido].id}"]`)?.focus()
   }
 
   desenhar(g: CanvasRenderingContext2D, dt: number): void {
     this.t += dt
     const { w, h, pressionado } = this.jogo.palco
-    fundo(g, this.parede)
-    this.fogo.desenhar(g, 0, h - 110 - (lerRecorde() ? 34 : 20), menosMovimento() ? 0 : dt)
-
-    const l = letreiro()
-    const ly = Math.round(h * 0.1)
-    g.drawImage(l, Math.round((w - l.width) / 2), ly)
-    texto(g, 'DESCUBRA OU EXPLODA', w / 2, ly + 92, '#ffb52a', { alinhar: 'centro', sombra: '#2a0803' })
+    g.drawImage(this.parede, 0, 0)
+    this.fogo.desenhar(g, 0, h - RODAPE - this.fogo.h, menosMovimento() ? 0 : dt)
+    this.cabecalho(g, w, h)
 
     const foco = (document.activeElement as HTMLElement | null)?.dataset?.id
     const ativo = this.itens.findIndex((b) => b.id === (pressionado ?? foco))
@@ -127,14 +112,12 @@ export class CenaMenu implements Cena {
     this.itens.forEach((b, i) => {
       const sel = i === this.escolhido
       texto(g, b.texto, w / 2 + 8, b.y + 9, sel ? '#ffe36a' : '#e0452a', { escala: 2, alinhar: 'centro', sombra: '#1a0402' })
-      if (sel) this.bombinha(g, Math.round(w / 2 + 8 - b.texto.length * 6 - 22), b.y + 6)
+      if (b.nota) texto(g, b.nota, w / 2 + 8, b.y + 28, sel ? '#f4efe0' : '#a49e8a', { alinhar: 'centro', sombra: '#120402' })
+      if (sel) this.bombinha(g, Math.round(w / 2 + 8 - b.texto.length * 6 - 20), b.y + 6)
     })
 
-    const r = lerRecorde()
-    const faixa = r ? 34 : 20
     g.fillStyle = '#0a0705'
-    g.fillRect(0, h - faixa, w, faixa)
-    if (r) texto(g, `RECORDE: ${r} ${r === 1 ? 'TENTATIVA' : 'TENTATIVAS'}`, w / 2, h - 27, '#ffb52a', { alinhar: 'centro' })
+    g.fillRect(0, h - RODAPE, w, RODAPE)
     texto(g, VERSAO, w / 2, h - 13, '#e8e2cc', { alinhar: 'centro' })
   }
 
@@ -158,6 +141,84 @@ export class CenaMenu implements Cena {
   }
 }
 
+export class CenaMenu extends CenaLista {
+  protected opcoes() {
+    const salva = lerPartida()
+    const ligado = somLigado()
+    return [
+      ...(salva ? [{ id: 'continuar', texto: 'CONTINUAR', rotulo: 'Continuar partida', acao: () => jogar(this.jogo, salva.nivel, salva) }] : []),
+      { id: 'jogar', texto: 'DESARMAR BOMBA', rotulo: 'Desarmar bomba', acao: () => this.abrir(new CenaNiveis(this.jogo)) },
+      { id: 'ajuda', texto: 'COMO JOGAR', rotulo: 'Como jogar', acao: () => this.abrir(new CenaAjuda(this.jogo)) },
+      {
+        id: 'som',
+        texto: ligado ? 'SOM: LIGADO' : 'SOM: DESLIGADO',
+        rotulo: ligado ? 'Desligar som' : 'Ligar som',
+        acao: () => {
+          alternarSom()
+          som.menu()
+          this.montar()
+        },
+      },
+    ]
+  }
+
+  private abrir(cena: Cena): void {
+    som.menu()
+    this.jogo.ir(cena)
+  }
+
+  protected cabecalho(g: CanvasRenderingContext2D, w: number, h: number): void {
+    const l = letreiro()
+    const y = Math.round(h * 0.1)
+    g.drawImage(l, Math.round((w - l.width) / 2), y)
+    texto(g, 'DESCUBRA OU EXPLODA', w / 2, y + 92, '#ffb52a', { alinhar: 'centro', sombra: '#2a0803' })
+  }
+}
+
+function jogar(jogo: Jogo, nivel: Nivel, salva?: Salva): void {
+  som.menu()
+  tocarMusica(false)
+  jogo.ir(new CenaPartida(jogo, nivel, () => jogo.ir(new CenaMenu(jogo), true), salva), true)
+}
+
+export class CenaNiveis extends CenaLista {
+  protected passo = 46
+  protected inicio = 0.3
+
+  protected opcoes() {
+    return [
+      ...NIVEIS.map((n) => {
+        const r = lerRecorde(n)
+        const tempo = n.tempo === null ? 'SEM LIMITE' : relogio(n.tempo)
+        return {
+          id: n.id,
+          texto: n.provocacao,
+          nota: `${n.tentativas} FIOS · ${tempo}${r ? ` · RECORDE ${r.tentativas}` : ''}`,
+          rotulo: `${n.nome}: ${n.tentativas} tentativas, ${n.tempo === null ? 'sem limite de tempo' : `${n.tempo / 60} minutos`}`,
+          acao: () => jogar(this.jogo, n),
+        }
+      }),
+      { id: 'voltar', texto: 'VOLTAR', rotulo: 'Voltar', acao: () => this.voltar() },
+    ]
+  }
+
+  private voltar(): void {
+    som.menu()
+    this.jogo.ir(new CenaMenu(this.jogo))
+  }
+
+  tecla(e: KeyboardEvent): void {
+    if (e.key === 'Escape') this.voltar()
+    else super.tecla(e)
+  }
+
+  protected cabecalho(g: CanvasRenderingContext2D, w: number, h: number): void {
+    const y = Math.round(h * 0.09)
+    texto(g, 'QUANTA CORAGEM', w / 2, y, '#f4efe0', { escala: 2, alinhar: 'centro', sombra: '#1a0402' })
+    texto(g, 'VOCÊ TEM?', w / 2, y + 24, '#f4efe0', { escala: 2, alinhar: 'centro', sombra: '#1a0402' })
+  }
+}
+
 export class CenaAjuda implements Cena {
   private parede!: HTMLCanvasElement
 
@@ -168,7 +229,7 @@ export class CenaAjuda implements Cena {
     this.parede = parede(palco.w, palco.h)
     palco.botoes([{ id: 'voltar', rotulo: 'Voltar', x: 20, y: palco.h - 48, w: palco.w - 40, h: 36, acao: () => this.voltar() }])
     anunciar(
-      'A senha tem 4 cores diferentes entre 6. Você tem 10 tentativas. LED verde cheio: cor certa no lugar certo. Anel âmbar: cor certa no lugar errado. As luzes não dizem quais cores são.',
+      'A senha tem 4 cores diferentes entre 6. Cada erro gasta uma tentativa. A bomba explode se acabarem o tempo ou as tentativas. LED verde cheio: cor certa no lugar certo. Anel âmbar: cor certa no lugar errado. As luzes não dizem quais cores são.',
     )
   }
 
@@ -183,12 +244,12 @@ export class CenaAjuda implements Cena {
 
   desenhar(g: CanvasRenderingContext2D): void {
     const { w, h, pressionado } = this.jogo.palco
-    fundo(g, this.parede)
+    g.drawImage(this.parede, 0, 0)
     g.drawImage(placa(w - 12, h - 62, 0.2), 6, 6)
     const x = 16
     const claro = '#e8e2cc'
     texto(g, 'COMO JOGAR', w / 2, 20, '#ff4a2a', { escala: 2, alinhar: 'centro', sombra: '#1a0402' })
-    const linhas = ['A BOMBA TEM UMA SENHA DE 4', 'CORES. NENHUMA SE REPETE.', '', 'MONTE UM PALPITE E CORTE O', 'FIO. CADA ERRO GASTA UMA', 'DAS 10 TENTATIVAS.']
+    const linhas = ['A BOMBA TEM UMA SENHA DE 4', 'CORES. NENHUMA SE REPETE.', '', 'MONTE UM PALPITE E CORTE O', 'FIO. SE ACABAREM O TEMPO OU', 'OS FIOS, ELA EXPLODE.']
     linhas.forEach((s, i) => texto(g, s, x, 50 + i * 13, claro))
 
     let y = 138

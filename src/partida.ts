@@ -2,8 +2,9 @@ import { chama, encaixe, Fogo, led, parede, pino, placa, rosto, ROSTO, seteSegme
 import { menosMovimento, type Cena, type Jogo } from './cenas'
 import { texto } from './fonte'
 import { anunciar, type Botao } from './palco'
-import { lerRecorde, registrar } from './recorde'
-import { CORES, MAX_TENTATIVAS, novaPartida, palpitar, TAMANHO, type Cor, type Partida } from './regras'
+import { lerRecorde, registrar, salvarPartida, type Salva } from './guarda'
+import { relogio, type Nivel } from './niveis'
+import { CORES, esgotarTempo, novaPartida, palpitar, TAMANHO, type Cor, type Partida } from './regras'
 import { som } from './som'
 
 type Fase = 'jogando' | 'revelando' | 'silencio' | 'pavio' | 'explodindo' | 'fim'
@@ -29,8 +30,12 @@ const PASSO_LED = 0.24
 const PAUSA_ULTIMO = 0.75
 
 export class CenaPartida implements Cena {
-  private partida: Partida = novaPartida()
+  private partida: Partida
   private atual: (Cor | null)[] = Array(TAMANHO).fill(null)
+  private decorrido = 0
+  private marca = 0
+  private pausada = false
+  private proximaBatida = 0
   private fase: Fase = 'jogando'
   private tFase = 0
   private t = 0
@@ -39,7 +44,7 @@ export class CenaPartida implements Cena {
   private tremor = 0
   private clarao = 0
   private susto = 0
-  private recorde = lerRecorde()
+  private recorde: number | null
   private recordeNovo = false
   private fagulhas: Fagulha[] = []
   private bolas: Bola[] = []
@@ -49,18 +54,48 @@ export class CenaPartida implements Cena {
 
   constructor(
     private readonly jogo: Jogo,
+    private readonly nivel: Nivel,
     private readonly aoSair: () => void,
+    salva?: Salva,
   ) {
+    this.partida = salva?.partida ?? novaPartida(nivel.tentativas)
+    if (salva) {
+      this.atual = [...salva.atual]
+      this.decorrido = salva.decorrido
+    }
+    this.recorde = lerRecorde(nivel)?.tentativas ?? null
     document.getElementById('historico')!.replaceChildren()
-    anunciar('Bomba armada. Você tem 10 tentativas.')
+    this.partida.palpites.forEach((_, i) => this.listar(i))
+    this.salvar()
+    const tempo = nivel.tempo === null ? 'sem limite de tempo' : `${relogio(this.resta())} no relógio`
+    anunciar(`Bomba armada. Você tem ${this.restam()} tentativas, ${tempo}.`)
+  }
+
+  private restam = () => this.partida.tentativas - this.partida.palpites.length
+  private resta = () => (this.nivel.tempo === null ? Infinity : Math.max(0, this.nivel.tempo - this.decorrido))
+  private correndo = () => this.fase === 'jogando' && !this.pausada
+
+  private salvar(): void {
+    const { nivel, partida, atual, decorrido } = this
+    salvarPartida(partida.estado === 'jogando' ? { nivel, partida, atual, decorrido } : null)
+  }
+
+  private listar(i: number): string {
+    const { cores, resposta } = this.partida.palpites[i]
+    const frase = `${cores.join(', ')}: ${resposta.exatos} no lugar certo, ${resposta.deslocados} fora do lugar`
+    const li = document.createElement('li')
+    li.textContent = frase
+    document.getElementById('historico')!.append(li)
+    return frase
   }
 
   montar(): void {
     const { w, h } = this.jogo.palco
     const painelY = h - PAINEL
-    let sobra = h - (6 + 44 + 4 + 10 * 20 + 6 + 40 + 4 + 30 + 4 + PAINEL)
-    const linhaH = 20 + Math.min(9, Math.max(0, Math.floor(sobra / 10)))
-    sobra = Math.max(0, sobra - (linhaH - 20) * 10)
+    const n = this.partida.tentativas
+    let sobra = h - (6 + 44 + 4 + n * 20 + 6 + 40 + 4 + 30 + 4 + PAINEL)
+    const linhaH = 20 + Math.min(14, Math.max(0, Math.floor(sobra / n)))
+    sobra = Math.max(0, sobra - (linhaH - 20) * n)
     const visorH = 44 + Math.min(16, sobra)
     sobra -= visorH - 44
     const paletaH = 40 + Math.min(14, sobra)
@@ -68,7 +103,7 @@ export class CenaPartida implements Cena {
     const acaoH = 30 + Math.min(10, sobra)
     const acaoY = painelY - acaoH - 4
     const paletaY = acaoY - paletaH - 4
-    const d = Math.min(linhaH - 3, 24)
+    const d = Math.min(linhaH - 3, 28)
     const passoX = Math.min(34, Math.floor((w - 24 - 26 - 56) / 4))
     this.m = { visorH, linhasY: 6 + visorH + 4, linhaH, paletaY, paletaH, acaoY, acaoH, painelY, colX: 36, passoX, d }
     this.fundo = parede(w, h)
@@ -83,7 +118,12 @@ export class CenaPartida implements Cena {
     const { w } = palco
     const m = this.m
     const lista: Botao[] = []
-    if (this.fase === 'jogando') {
+    if (this.pausada) {
+      const y = this.pausaY()
+      lista.push({ id: 'continuar', rotulo: 'Continuar', x: 30, y, w: w - 60, h: 36, acao: () => this.pausar(false) })
+      lista.push({ id: 'menu', rotulo: 'Sair para o menu', x: 30, y: y + 42, w: w - 60, h: 36, acao: () => this.sair() })
+    } else if (this.fase === 'jogando') {
+      lista.push({ id: 'pausa', rotulo: 'Pausar', x: w - 38, y: 6, w: 32, h: m.visorH, acao: () => this.pausar(true) })
       const linha = this.partida.palpites.length
       this.atual.forEach((c, i) => {
         lista.push({
@@ -123,18 +163,35 @@ export class CenaPartida implements Cena {
     palco.botoes(lista)
   }
 
+  private pausaY = () => this.m.linhasY + Math.floor((this.partida.tentativas * this.m.linhaH) / 2) - 10
+
+  private pausar(sim: boolean): void {
+    if (this.fase !== 'jogando' || this.pausada === sim) return
+    this.pausada = sim
+    this.marca = performance.now()
+    this.salvar()
+    som.menu()
+    anunciar(sim ? 'Jogo pausado' : 'Relógio correndo')
+    this.atualizarBotoes()
+  }
+
+  esconder(): void {
+    this.pausar(true)
+    this.salvar()
+  }
+
   private larguraCor = () => Math.floor((this.jogo.palco.w - 12) / CORES.length)
 
   private colocar(c: Cor): void {
     const i = this.atual.indexOf(null)
-    if (this.fase !== 'jogando' || i < 0 || this.atual.includes(c)) return
+    if (!this.correndo() || i < 0 || this.atual.includes(c)) return
     this.atual[i] = c
     som.encaixar()
     this.atualizarBotoes()
   }
 
   private retirar(i: number): void {
-    if (this.fase !== 'jogando' || !this.atual[i]) return
+    if (!this.correndo() || !this.atual[i]) return
     this.atual[i] = null
     som.retirar()
     this.atualizarBotoes()
@@ -145,11 +202,12 @@ export class CenaPartida implements Cena {
   }
 
   private cortar(): void {
-    if (this.fase !== 'jogando' || this.atual.includes(null)) return
+    if (!this.correndo() || this.atual.includes(null)) return
     const cores = this.atual as Cor[]
     this.partida = palpitar(this.partida, cores)
     this.atual = Array(TAMANHO).fill(null)
     this.ledsVisiveis = 0
+    this.salvar()
     som.cortar()
     this.faiscar(this.partida.palpites.length - 1, 14)
     this.mudar('revelando')
@@ -163,17 +221,18 @@ export class CenaPartida implements Cena {
 
   private deNovo(): void {
     som.menu()
-    this.jogo.ir(new CenaPartida(this.jogo, this.aoSair), true)
+    this.jogo.ir(new CenaPartida(this.jogo, this.nivel, this.aoSair), true)
   }
 
   private sair(): void {
+    this.salvar()
     som.menu()
     this.aoSair()
   }
 
   tecla(e: KeyboardEvent): void {
-    if (e.key === 'Escape') return this.sair()
-    if (this.fase !== 'jogando') return
+    if (e.key === 'Escape') return this.fase === 'jogando' ? this.pausar(!this.pausada) : this.fase === 'fim' ? this.sair() : undefined
+    if (!this.correndo()) return
     const n = Number(e.key)
     if (n >= 1 && n <= CORES.length) this.colocar(CORES[n - 1])
     else if (e.key === 'Backspace') this.apagar()
@@ -188,6 +247,11 @@ export class CenaPartida implements Cena {
   }
 
   private avancar(dt: number): void {
+    const agora = performance.now()
+    // O relógio usa o tempo real, e não o dos quadros, que pode ser menor em aparelhos lentos.
+    const real = this.marca ? Math.min(1, (agora - this.marca) / 1000) : 0
+    this.marca = agora
+    if (this.pausada) return
     this.t += dt
     this.tFase += dt
     this.tremor = Math.max(0, this.tremor - dt * 3)
@@ -201,11 +265,24 @@ export class CenaPartida implements Cena {
     }
 
     if (this.fase === 'jogando') {
+      this.decorrido += real
+      if (this.resta() <= 0) {
+        this.partida = esgotarTempo(this.partida)
+        this.atual = Array(TAMANHO).fill(null)
+        this.salvar()
+        this.susto = 0.9
+        som.pavio()
+        return this.mudar('pavio')
+      }
       this.proximoBipe -= dt
       if (this.proximoBipe <= 0) {
-        const usadas = this.partida.palpites.length
-        som.bipe(usadas < MAX_TENTATIVAS - 1)
-        this.proximoBipe = 2.1 - usadas * 0.18
+        som.bipe(!this.urgente())
+        this.proximoBipe = 0.35 + 1.75 * this.folga()
+      }
+      this.proximaBatida -= dt
+      if (this.urgente() && this.proximaBatida <= 0) {
+        som.coracao()
+        this.proximaBatida = this.resta() < 10 ? 0.55 : 0.85
       }
     } else if (this.fase === 'revelando') {
       const quando = (k: number) => 0.35 + k * PASSO_LED + (k === TAMANHO - 1 ? PAUSA_ULTIMO : 0)
@@ -218,8 +295,8 @@ export class CenaPartida implements Cena {
       if (this.tFase >= quando(TAMANHO - 1) + 0.35) this.concluirPalpite()
     } else if (this.fase === 'silencio' && this.tFase > 1) {
       som.desarmar()
-      this.recordeNovo = registrar(this.partida.palpites.length)
-      this.recorde = lerRecorde() ?? this.partida.palpites.length
+      this.recordeNovo = registrar(this.nivel, { tentativas: this.partida.palpites.length, segundos: Math.floor(this.decorrido) })
+      this.recorde = lerRecorde(this.nivel)?.tentativas ?? this.partida.palpites.length
       this.mudar('fim')
       anunciar(`Bomba desarmada em ${this.partida.palpites.length} tentativas. A senha era ${this.partida.senha.join(', ')}.`)
     } else if (this.fase === 'pavio' && this.tFase > 0.9) {
@@ -230,13 +307,17 @@ export class CenaPartida implements Cena {
     }
   }
 
+  /** 1 no começo, 0 no fim: vale o que estiver mais perto de acabar. */
+  private folga(): number {
+    const fios = (this.restam() - 1) / (this.partida.tentativas - 1)
+    return this.nivel.tempo === null ? fios : Math.min(fios, this.resta() / this.nivel.tempo)
+  }
+
+  private urgente = () => this.restam() === 1 || this.resta() < 30
+
   private concluirPalpite(): void {
     const { palpites, estado } = this.partida
-    const { cores, resposta } = palpites[palpites.length - 1]
-    const frase = `${cores.join(', ')}: ${resposta.exatos} no lugar certo, ${resposta.deslocados} fora do lugar`
-    const li = document.createElement('li')
-    li.textContent = frase
-    document.getElementById('historico')!.append(li)
+    const frase = this.listar(palpites.length - 1)
 
     if (estado === 'desarmada') return this.mudar('silencio')
     som.erro()
@@ -247,7 +328,7 @@ export class CenaPartida implements Cena {
       som.pavio()
       return this.mudar('pavio')
     }
-    const restam = MAX_TENTATIVAS - palpites.length
+    const restam = this.restam()
     anunciar(`${frase}. ${restam === 1 ? 'Último fio!' : `Restam ${restam} tentativas.`}`)
     this.proximoBipe = 0.8
     this.mudar('jogando')
@@ -297,8 +378,9 @@ export class CenaPartida implements Cena {
     }
     g.drawImage(this.fundo, 0, 0)
     this.desenharVisor(g)
-    g.drawImage(placa(w - 12, m.linhaH * MAX_TENTATIVAS + 4, 0.26), 6, m.linhasY - 2)
-    for (let i = 0; i < MAX_TENTATIVAS; i++) this.desenharLinha(g, i)
+    g.drawImage(placa(w - 12, m.linhaH * this.partida.tentativas + 4, 0.26), 6, m.linhasY - 2)
+    if (this.pausada) this.desenharPausa(g)
+    else for (let i = 0; i < this.partida.tentativas; i++) this.desenharLinha(g, i)
 
     if (this.fase === 'fim') this.desenharFim(g, dt, explodiu)
     else this.desenharControles(g)
@@ -320,8 +402,7 @@ export class CenaPartida implements Cena {
 
     this.desenharPainel(g)
 
-    const ultimo = this.fase === 'jogando' && this.partida.palpites.length === MAX_TENTATIVAS - 1
-    if (ultimo || this.fase === 'pavio') {
+    if ((this.correndo() && this.urgente()) || this.fase === 'pavio') {
       // Só nas bordas: vermelho sobre os pinos confundiria amarelo com laranja.
       const a = calmo ? 0.3 : 0.12 + 0.3 * Math.max(0, Math.sin(this.t * 6))
       g.fillStyle = `rgba(255,0,0,${a.toFixed(3)})`
@@ -345,16 +426,33 @@ export class CenaPartida implements Cena {
 
     // Contador vermelho.
     const vy = 6 + Math.floor((visorH - 32) / 2)
-    g.drawImage(placa(52, 32, 0.02, true), 12, vy)
-    const restam = MAX_TENTATIVAS - this.partida.palpites.length
-    seteSegmentos(g, restam >= 10 ? 1 : 0, 18, vy + 5, 16, 22)
-    seteSegmentos(g, restam % 10, 41, vy + 5, 16, 22)
+    // Com limite, conta para baixo; no Recruta, só mostra o tempo gasto.
+    g.drawImage(placa(66, 32, 0.02, true), 12, vy)
+    const tempo = this.nivel.tempo === null ? this.decorrido : Math.ceil(this.resta())
+    const [min, dez, uni] = relogio(tempo).replace(':', '').split('').map(Number)
+    const aceso = !(this.correndo() && this.resta() < 30 && this.decorrido % 0.5 > 0.38)
+    seteSegmentos(g, aceso ? min : null, 17, vy + 5, 15, 22)
+    seteSegmentos(g, aceso ? dez : null, 40, vy + 5, 15, 22)
+    seteSegmentos(g, aceso ? uni : null, 58, vy + 5, 15, 22)
+    g.fillStyle = this.fase === 'jogando' && this.decorrido % 1 > 0.5 ? '#2a0604' : '#ff2414'
+    g.fillRect(35, vy + 11, 2, 3)
+    g.fillRect(35, vy + 19, 2, 3)
+
+    // Pausa.
+    const aperta = this.jogo.palco.pressionado === 'pausa'
+    g.drawImage(placa(26, 32, this.fase === 'jogando' ? 0.46 : 0.2, aperta), w - 38, vy)
+    g.fillStyle = this.fase === 'jogando' ? '#ffe36a' : '#5c584c'
+    if (this.pausada) for (let i = 0; i < 6; i++) g.fillRect(w - 29 + i, vy + 10 + i, 1, 12 - i * 2)
+    else {
+      g.fillRect(w - 30, vy + 11, 3, 10)
+      g.fillRect(w - 24, vy + 11, 3, 10)
+    }
 
     // Cofre com a senha.
     const aberto = this.fase === 'fim'
-    const cw = w - 12 - 52 - 24
-    const cx = 72
-    const ultimo = this.fase === 'jogando' && restam === 1
+    const cx = 82
+    const cw = w - 42 - cx
+    const ultimo = this.fase === 'jogando' && this.restam() === 1
     texto(g, aberto ? 'COFRE ABERTO' : ultimo ? 'ÚLTIMO FIO!' : 'COFRE LACRADO', cx + cw / 2, vy - 2, aberto ? '#a8ff9a' : ultimo ? '#ffe36a' : '#e8e2cc', { alinhar: 'centro', sombra: '#12100d' })
     g.drawImage(placa(cw, 24, 0.08, true), cx, vy + 9)
     const passo = Math.floor((cw - 6) / TAMANHO)
@@ -366,6 +464,17 @@ export class CenaPartida implements Cena {
         texto(g, '?', x + passo / 2, vy + 17, '#12100d', { alinhar: 'centro' })
       }
     }
+  }
+
+  private desenharPausa(g: CanvasRenderingContext2D): void {
+    const { w, pressionado } = this.jogo.palco
+    const y = this.pausaY()
+    texto(g, 'PAUSADO', w / 2, y - 52, '#ff4a2a', { escala: 3, alinhar: 'centro', sombra: '#1a0402' })
+    texto(g, 'A BOMBA ESPERA POR VOCÊ', w / 2, y - 20, '#e8e2cc', { alinhar: 'centro' })
+    ;[['continuar', 'CONTINUAR'], ['menu', 'MENU']].forEach(([id, s], i) => {
+      g.drawImage(placa(w - 60, 36, 0.45, pressionado === id), 30, y + i * 42)
+      texto(g, s, w / 2, y + 11 + i * 42, '#ffe36a', { escala: 2, alinhar: 'centro', sombra: '#120a02' })
+    })
   }
 
   private desenharLinha(g: CanvasRenderingContext2D, i: number): void {
@@ -423,7 +532,7 @@ export class CenaPartida implements Cena {
   private desenharControles(g: CanvasRenderingContext2D): void {
     const { w, pressionado } = this.jogo.palco
     const m = this.m
-    const livre = this.fase === 'jogando'
+    const livre = this.correndo()
     const lp = this.larguraCor()
     CORES.forEach((c, i) => {
       const x = 6 + i * lp
@@ -458,7 +567,7 @@ export class CenaPartida implements Cena {
     const m = this.m
     if (explodiu) {
       g.fillStyle = 'rgba(10,3,0,0.45)'
-      g.fillRect(0, m.linhasY - 2, w, m.linhaH * MAX_TENTATIVAS + 4)
+      g.fillRect(0, m.linhasY - 2, w, m.linhaH * this.partida.tentativas + 4)
       this.fogo.desenhar(g, 0, m.acaoY + m.acaoH + 4 - 70, menosMovimento() ? 0 : dt)
     }
     const n = this.partida.palpites.length
@@ -466,10 +575,12 @@ export class CenaPartida implements Cena {
     if (!explodiu) g.drawImage(placa(w - 12, m.paletaH, 0.16), 6, m.paletaY)
     texto(g, explodiu ? 'VOCÊ EXPLODIU' : 'BOMBA DESARMADA', w / 2, y + 5, explodiu ? '#ffe36a' : '#8dff7a', { escala: 2, alinhar: 'centro', sombra: '#120402' })
     const linha = explodiu
-      ? 'A SENHA ESTAVA NO COFRE'
+      ? this.resta() <= 0
+        ? 'O TEMPO ACABOU'
+        : 'OS FIOS ACABARAM'
       : this.recordeNovo
-        ? `NOVO RECORDE: ${n} ${n === 1 ? 'TENTATIVA' : 'TENTATIVAS'}!`
-        : `EM ${n} ${n === 1 ? 'TENTATIVA' : 'TENTATIVAS'}`
+        ? `NOVO RECORDE: ${n} EM ${relogio(this.decorrido)}!`
+        : `${n} ${n === 1 ? 'TENTATIVA' : 'TENTATIVAS'} EM ${relogio(this.decorrido)}`
     texto(g, linha, w / 2, y + 26, '#f4efe0', { alinhar: 'centro', sombra: '#120402' })
     const lw = Math.floor((w - 16) * 0.62)
     this.botao(g, 'denovo', 'DE NOVO', 6, lw, true, 2)
@@ -487,14 +598,12 @@ export class CenaPartida implements Cena {
     const numero = (s: string, x: number) => {
       texto(g, s, x, y + 10, '#e0281a', { escala: 3, alinhar: 'centro', sombra: '#1c0402' })
     }
-    const vez = Math.min(MAX_TENTATIVAS, this.partida.palpites.length + (this.fase === 'jogando' ? 1 : 0))
-    numero(String(vez), lado / 2)
+    numero(String(this.restam()), lado / 2)
     numero(this.recorde ? String(this.recorde) : '-', w - lado / 2)
-    texto(g, 'TENTATIVA', lado / 2, y + 39, '#d8d2bc', { alinhar: 'centro', sombra: '#12100d' })
+    texto(g, 'RESTAM', lado / 2, y + 39, '#d8d2bc', { alinhar: 'centro', sombra: '#12100d' })
     texto(g, 'RECORDE', w - lado / 2, y + 39, '#d8d2bc', { alinhar: 'centro', sombra: '#12100d' })
 
-    const usadas = this.partida.palpites.length
-    const tensao = usadas === 0 ? 0 : Math.min(4, 1 + Math.floor((usadas - 1) / 2.6))
+    const tensao = Math.min(4, Math.floor((1 - this.folga()) * 4.6))
     let exp: Expressao = 'normal'
     if (this.partida.estado === 'explodiu' && (this.fase === 'explodindo' || this.fase === 'fim')) exp = 'fuligem'
     else if (this.partida.estado === 'desarmada' && this.fase === 'fim') exp = 'alivio'
