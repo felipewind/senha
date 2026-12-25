@@ -30,6 +30,10 @@ No teclado: `1` a `6` colocam as cores, `Backspace` apaga, `Enter` corta o fio e
 
 Depois da primeira abertura, o jogo funciona sem internet. Quando há versão nova, o menu mostra "Versão nova: atualizar".
 
+## Fluxo do jogo
+
+O arquivo [docs/fluxo-do-jogo-senha-v1.6.pdf](docs/fluxo-do-jogo-senha-v1.6.pdf) mostra todas as telas da versão 1.6, numeradas e comentadas, para quem for avaliar o jogo.
+
 ## Desenvolvimento
 
 ```sh
