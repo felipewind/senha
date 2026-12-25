@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CLASSICO, CORES, SEIS, esgotarTempo, novaPartida, palpitar, responder, sortearSenha, type Cor } from '../src/regras'
+import { CLASSICO, CORES, SEIS, esgotarTempo, explicar, novaPartida, palpitar, responder, sortearSenha, type Cor } from '../src/regras'
 
 // Exemplo da página 2 do manual: senha vermelho, azul, rosa, amarelo.
 const SENHA: Cor[] = ['vermelho', 'azul', 'rosa', 'amarelo']
@@ -37,6 +37,11 @@ describe('Desafio 6 cores', () => {
     expect(new Set(sortearSenha(SEIS)).size).toBe(6)
     expect(palpitar(novaPartida(SEIS, 6, senha), senha).estado).toBe('desarmada')
   })
+})
+
+it('explica a resposta com os números reais', () => {
+  expect(explicar({ exatos: 1, deslocados: 1 })).toBe('1 NO LUGAR CERTO · 1 NA SENHA, MAS FORA DO LUGAR. O JOGO NÃO DIZ QUAIS.')
+  expect(explicar({ exatos: 0, deslocados: 3 })).toBe('0 NO LUGAR CERTO · 3 NA SENHA, MAS FORA DO LUGAR. O JOGO NÃO DIZ QUAIS.')
 })
 
 describe('sortearSenha', () => {

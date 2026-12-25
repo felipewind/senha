@@ -1,14 +1,14 @@
 import { Fogo, letreiro, led, parede, pino, placa, rosto, ROSTO } from './arte'
 import { menosMovimento, type Cena, type Jogo } from './cenas'
 import { CenaPartida } from './partida'
-import { texto } from './fonte'
+import { larguraTexto, quebrar, texto } from './fonte'
 import { anunciar, type Botao } from './palco'
-import { guardarMeta, guardarModo, lerMeta, lerModo, lerPartida, lerRecorde, type Salva } from './guarda'
+import { guardarMeta, guardarModo, jaJogou, jaTerminou, lerMeta, lerModo, lerPartida, lerRecorde, marcarAbertura, type Salva } from './guarda'
 import { aplicarVersaoNova, comoInstalar, instalar, temVersaoNova } from './instalar'
 import { METAS, novoDuelo } from './duelo'
 import { armar, retomarDuelo } from './telas-duelo'
-import { MODOS, type Modo } from './regras'
-import { NIVEIS, relogio, type Nivel } from './niveis'
+import { CLASSICO, explicar, MODOS, type Modo } from './regras'
+import { NIVEIS, relogio, tentativas, type Nivel } from './niveis'
 import { alternarSom, som, somLigado, tocarMusica } from './som'
 
 const VERSAO = __VERSAO__
@@ -41,6 +41,7 @@ export class CenaAbertura implements Cena {
   private sair(): void {
     if (this.saiu) return
     this.saiu = true
+    marcarAbertura()
     this.jogo.ir(new CenaMenu(this.jogo), true)
   }
 
@@ -60,6 +61,7 @@ export class CenaAbertura implements Cena {
       g.fillStyle = '#a8a8a8'
       g.fillRect(x, 14 + n * 13 + 5, 5, 2)
     }
+    texto(g, 'TOQUE PARA PULAR', w / 2, h - 20, '#a8a8a8', { alinhar: 'centro' })
     if (this.t > 3.4) this.sair()
   }
 }
@@ -130,7 +132,8 @@ abstract class CenaLista implements Cena {
     this.itens.forEach((b, i) => {
       const sel = i === this.escolhido
       texto(g, b.texto, w / 2 + 8, b.y + 9, sel ? '#ffe36a' : '#e0452a', { escala: 2, alinhar: 'centro', sombra: '#1a0402' })
-      if (b.nota) texto(g, b.nota, w / 2 + 8, b.y + 28, sel ? '#f4efe0' : '#a49e8a', { alinhar: 'centro', sombra: '#120402' })
+      // Uma nota comprida, com recorde, recua para não passar da borda.
+      if (b.nota) texto(g, b.nota, Math.min(w / 2 + 8, w - 3 - larguraTexto(b.nota) / 2), b.y + 28, sel ? '#f4efe0' : '#a49e8a', { alinhar: 'centro', sombra: '#120402' })
       if (sel) this.bombinha(g, Math.round(w / 2 + 8 - b.texto.length * 6 - 20), b.y + 6)
     })
 
@@ -178,7 +181,7 @@ export class CenaMenu extends CenaLista {
           void aplicarVersaoNova()
         },
       }
-    const modo = comoInstalar()
+    const modo = jaTerminou() ? comoInstalar() : null
     if (!modo) return null
     return {
       ...lugar,
@@ -197,7 +200,7 @@ export class CenaMenu extends CenaLista {
     return [
       ...(salva ? [{ id: 'continuar', texto: 'CONTINUAR', rotulo: 'Continuar partida', acao: () => jogar(this.jogo, salva.modo, salva.nivel, salva) }] : []),
       ...(duelo ? [{ id: 'continuar-duelo', texto: 'VOLTAR AO DUELO', rotulo: 'Continuar duelo', acao: () => { som.menu(); tocarMusica(false); retomarDuelo(this.jogo, duelo, aoMenu) } }] : []),
-      { id: 'jogar', texto: 'JOGAR SOZINHO', rotulo: 'Jogar sozinho', acao: () => this.abrir(new CenaNiveis(this.jogo, false)) },
+      { id: 'jogar', texto: 'JOGAR SOZINHO', rotulo: 'Jogar sozinho', acao: () => (jaJogou() ? this.abrir(new CenaNiveis(this.jogo, false)) : jogar(this.jogo, CLASSICO, NIVEIS[0])) },
       { id: 'duelo', texto: 'DUELO A DOIS', rotulo: 'Duelo a dois', acao: () => this.abrir(new CenaNiveis(this.jogo, true)) },
       { id: 'ajuda', texto: 'COMO JOGAR', rotulo: 'Como jogar', acao: () => this.abrir(new CenaAjuda(this.jogo)) },
       {
@@ -237,6 +240,9 @@ export class CenaNiveis extends CenaLista {
   protected inicio = 0.23
   private modo = lerModo()
   private meta = lerMeta()
+  /** Nível à espera do segundo toque, porque começar apaga a partida guardada. */
+  private confirmar: Nivel | null = null
+  private falta = 0
 
   constructor(
     jogo: Jogo,
@@ -247,13 +253,29 @@ export class CenaNiveis extends CenaLista {
   }
 
   private comecar(n: Nivel): void {
+    if (this.confirmar !== n && lerPartida(this.duelo)) {
+      this.confirmar = n
+      this.falta = 3
+      som.retirar()
+      anunciar(`Certeza? Começar apaga ${this.duelo ? 'o duelo guardado' : 'a partida guardada'}. Toque de novo para confirmar.`)
+      return this.montar()
+    }
     if (!this.duelo) return jogar(this.jogo, this.modo, n)
     som.menu()
     tocarMusica(false)
     armar(this.jogo, novoDuelo(this.modo, n, this.meta), () => this.jogo.ir(new CenaMenu(this.jogo), true))
   }
 
+  desenhar(g: CanvasRenderingContext2D, dt: number): void {
+    if (this.confirmar && (this.falta -= dt) <= 0) {
+      this.confirmar = null
+      this.montar()
+    }
+    super.desenhar(g, dt)
+  }
+
   private proximo<T>(lista: T[], atual: T): T {
+    this.confirmar = null
     som.menu()
     return lista[(lista.indexOf(atual) + 1) % lista.length]
   }
@@ -263,7 +285,7 @@ export class CenaNiveis extends CenaLista {
     return [
       {
         id: 'modo',
-        texto: `SENHA: ${modo.nome}`,
+        texto: `< SENHA: ${modo.nome} >`,
         nota: modo.soPosicao ? 'TODAS AS CORES, ACHE A ORDEM' : 'QUAIS CORES E EM QUE ORDEM',
         rotulo: `Senha de ${modo.tamanho} cores. Trocar`,
         acao: () => {
@@ -275,7 +297,7 @@ export class CenaNiveis extends CenaLista {
         ? [
             {
               id: 'meta',
-              texto: `ATÉ ${meta} ${meta === 1 ? 'PONTO' : 'PONTOS'}`,
+              texto: `< ATÉ ${meta} ${meta === 1 ? 'PONTO' : 'PONTOS'} >`,
               nota: 'MENOS TENTATIVAS VALE 1 PONTO',
               rotulo: `Duelo até ${meta} ${meta === 1 ? 'ponto' : 'pontos'}. Trocar`,
               acao: () => {
@@ -288,11 +310,19 @@ export class CenaNiveis extends CenaLista {
       ...NIVEIS.map((n) => {
         const r = this.duelo ? null : lerRecorde(modo, n)
         const tempo = n.tempo === null ? 'SEM LIMITE' : relogio(n.tempo)
+        if (n === this.confirmar)
+          return {
+            id: n.id,
+            texto: 'CERTEZA?',
+            nota: this.duelo ? 'APAGA O DUELO' : 'APAGA A GUARDADA',
+            rotulo: `Certeza? Apaga ${this.duelo ? 'o duelo guardado' : 'a partida guardada'}. Começar em ${n.nome}`,
+            acao: () => this.comecar(n),
+          }
         return {
           id: n.id,
           texto: n.provocacao,
-          nota: `${n.tentativas} FIOS · ${tempo}${r ? ` · RECORDE ${r.tentativas}` : ''}`,
-          rotulo: `${n.nome}: ${n.tentativas} tentativas, ${n.tempo === null ? 'sem limite de tempo' : `${n.tempo / 60} minutos`}`,
+          nota: `${tentativas(modo, n)} TENTATIVAS · ${tempo}${r ? ` · RECORDE ${r.tentativas}` : ''}`,
+          rotulo: `${n.nome}: ${tentativas(modo, n)} tentativas, ${n.tempo === null ? 'sem limite de tempo' : `${n.tempo / 60} minutos`}`,
           acao: () => this.comecar(n),
         }
       }),
@@ -317,6 +347,8 @@ export class CenaNiveis extends CenaLista {
   }
 }
 
+const EXEMPLO = { exatos: 1, deslocados: 1 }
+
 export class CenaAjuda implements Cena {
   private parede!: HTMLCanvasElement
 
@@ -327,7 +359,8 @@ export class CenaAjuda implements Cena {
     this.parede = parede(palco.w, palco.h)
     palco.botoes([{ id: 'voltar', rotulo: 'Voltar', x: 20, y: palco.h - 48, w: palco.w - 40, h: 36, acao: () => this.voltar() }])
     anunciar(
-      'A senha tem 4 ou 6 cores, sem repetir. Cada erro gasta uma tentativa. A bomba explode se acabarem o tempo ou as tentativas. O número verde diz quantas cores estão no lugar certo. O número âmbar diz quantas estão na senha, mas no lugar errado. Eles não dizem quais cores são. Com 6 cores, só há o número verde.',
+      'A senha tem 4 ou 6 cores, sem repetir. Cada erro gasta uma tentativa. A bomba explode se acabarem o tempo ou as tentativas. O número verde diz quantas cores estão no lugar certo. O número âmbar diz quantas estão na senha, mas no lugar errado. Eles não dizem quais cores são. Com 6 cores, só há o número verde. ' +
+        `Exemplo de resposta: ${explicar(EXEMPLO)}`,
     )
   }
 
@@ -366,9 +399,15 @@ export class CenaAjuda implements Cena {
       const f = rosto(1, 0, false, 'normal')
       g.drawImage(f, w - ROSTO.w - 16, 150)
     }
-    ;(['vermelho', 'azul', 'rosa', 'amarelo'] as const).forEach((c, i) => {
-      if (h - 62 > y + 62) g.drawImage(pino(c, 26), Math.round(w / 2 - 66 + i * 36), y + 36)
+    // Um palpite já respondido, igual à linha da partida.
+    const ey = y + 34
+    const ex = Math.round(w / 2 - 94)
+    ;(['vermelho', 'azul', 'rosa', 'amarelo'] as const).forEach((c, i) => g.drawImage(pino(c, 26), ex + i * 30, ey))
+    ;(['exato', 'deslocado'] as const).forEach((tipo, i) => {
+      g.drawImage(led(tipo), ex + 128 + i * 37, ey + 8)
+      texto(g, '1', ex + 141 + i * 37, ey + 6, i ? '#ffb52a' : '#8dff7a', { escala: 2, sombra: '#0c0a08' })
     })
+    quebrar(explicar(EXEMPLO), w - 32).forEach((s, i) => texto(g, s, x, ey + 34 + i * 13, claro))
     g.drawImage(placa(w - 40, 36, 0.45, pressionado === 'voltar'), 20, h - 48)
     texto(g, 'VOLTAR', w / 2, h - 37, '#ffe36a', { escala: 2, alinhar: 'centro', sombra: '#120a02' })
   }

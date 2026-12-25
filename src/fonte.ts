@@ -33,6 +33,17 @@ const cache = new Map<string, HTMLCanvasElement>()
 
 export const larguraTexto = (s: string, escala = 1) => (s.length * 6 - 1) * escala
 
+/** Divide a frase em linhas que cabem na largura, sem cortar palavras. */
+export function quebrar(s: string, largura: number): string[] {
+  const linhas: string[] = []
+  for (const palavra of s.split(' ')) {
+    const ultima = linhas.at(-1)
+    if (ultima !== undefined && larguraTexto(`${ultima} ${palavra}`) <= largura) linhas[linhas.length - 1] = `${ultima} ${palavra}`
+    else linhas.push(palavra)
+  }
+  return linhas
+}
+
 function imagem(s: string, cor: string, escala: number): HTMLCanvasElement {
   const chave = `${escala}|${cor}|${s}`
   const pronta = cache.get(chave)

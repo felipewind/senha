@@ -35,6 +35,23 @@ export function novoDuelo(modo: Modo, nivel: Nivel, meta: number): Duelo {
   return { modo, nivel, meta, pontos: [0, 0], arma: 0 }
 }
 
+/** No segundo turno da rodada, o que falta para pontuar; vazio no primeiro turno. */
+export function metaDaRodada({ primeiro: n, arma }: Duelo): string[] {
+  if (n === undefined) return []
+  const quem = nomeJogador(outro(arma))
+  if (n === null) return [`${quem}: DESARME PARA PONTUAR`]
+  if (n === 1) return [`${quem} NÃO PONTUA NESTA RODADA`, 'DESARME EM 1 PARA EMPATAR']
+  return [`${quem}: DESARME EM ${n - 1} OU MENOS PARA PONTUAR`, `EM ${n}, NINGUÉM PONTUA`]
+}
+
+/** Versão curta, para a tela de passar o celular. */
+export function metaCurta({ primeiro: n }: Duelo): string | null {
+  if (n === undefined) return null
+  if (n === null) return 'DESARME PARA PONTUAR'
+  // Não existe "menos de 1": quem joga depois só pode empatar.
+  return n === 1 ? 'DESARME EM 1 PARA EMPATAR' : `DESARME EM MENOS DE ${n} PARA PONTUAR`
+}
+
 export function concluirTurno(d: Duelo, desempenho: Desempenho): Turno {
   const jogador = outro(d.arma)
   const base = { ...d, arma: jogador }

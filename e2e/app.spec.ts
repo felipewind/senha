@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test'
+import { veterano } from './apoio'
 
 test('abre e joga sem internet depois da primeira visita', async ({ page, context }) => {
+  await veterano(page)
   await page.goto('./')
   await page.evaluate(() => navigator.serviceWorker.ready)
   await page.reload()
@@ -8,7 +10,6 @@ test('abre e joga sem internet depois da primeira visita', async ({ page, contex
 
   await context.setOffline(true)
   await page.reload()
-  await page.getByRole('button', { name: 'Pular abertura' }).click()
   await page.getByRole('button', { name: 'Jogar sozinho' }).click()
   await page.getByRole('button', { name: 'Recruta' }).click()
   await page.getByRole('button', { name: 'Colocar azul' }).click()

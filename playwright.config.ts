@@ -8,6 +8,8 @@ export default defineConfig({
   use: {
     ...devices['Pixel 7'],
     baseURL: 'http://localhost:4173/senha/',
+    // Sem derretimento, nenhum toque dos testes é gasto pulando a transição. fluxo.spec.ts testa com movimento.
+    contextOptions: { reducedMotion: 'reduce' },
     launchOptions: { executablePath: process.env.CHROMIUM_PATH || undefined },
   },
   webServer: {

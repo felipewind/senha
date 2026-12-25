@@ -1,9 +1,10 @@
 import './style.css'
 import { menosMovimento, type Cena, type Jogo } from './cenas'
+import { reconhecerVeterano, viuAbertura } from './guarda'
 import { aoMudarApp } from './instalar'
 import { Palco } from './palco'
 import { acordarSom, dormirSom } from './som'
-import { CenaAbertura } from './telas'
+import { CenaAbertura, CenaMenu } from './telas'
 
 document.documentElement.dataset.versao = __VERSAO__
 
@@ -52,10 +53,31 @@ const jogo: Jogo = {
     cena.montar()
   },
 }
-jogo.ir(new CenaAbertura(jogo))
+reconhecerVeterano()
+jogo.ir(viuAbertura() ? new CenaMenu(jogo) : new CenaAbertura(jogo))
 aoMudarApp(() => cena.appMudou?.())
 
-window.addEventListener('pointerdown', acordarSom)
+// O toque que pula uma espera não pode acionar o botão que aparecer por baixo.
+let engolir = false
+window.addEventListener(
+  'pointerdown',
+  (e) => {
+    acordarSom()
+    engolir = !!derretendo || !!cena.tocar?.()
+    derretendo = null
+    if (engolir) e.stopPropagation()
+  },
+  true,
+)
+window.addEventListener(
+  'click',
+  (e) => {
+    // Teclado e leitor de tela geram cliques sem ponteiro (detail 0).
+    if (engolir && e.detail > 0) e.stopPropagation()
+    engolir = false
+  },
+  true,
+)
 window.addEventListener('keydown', (e) => {
   acordarSom()
   if (!e.ctrlKey && !e.metaKey && !e.altKey) cena.tecla?.(e)

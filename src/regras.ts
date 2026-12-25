@@ -61,6 +61,11 @@ export function responder(modo: Modo, senha: readonly Cor[], palpite: readonly C
   return { exatos, deslocados: presentes - exatos }
 }
 
+/** A resposta em palavras, para quem ainda não conhece os símbolos. */
+export function explicar({ exatos, deslocados }: Resposta): string {
+  return `${exatos} NO LUGAR CERTO · ${deslocados} NA SENHA, MAS FORA DO LUGAR. O JOGO NÃO DIZ ${exatos + deslocados === 1 ? 'QUAL' : 'QUAIS'}.`
+}
+
 export function novaPartida(modo: Modo, tentativas: number, senha: Cor[] = sortearSenha(modo)): Partida {
   validar(modo, senha)
   return { modo, senha, tentativas, palpites: [], estado: 'jogando' }

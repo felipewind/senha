@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { concluirTurno, novoDuelo, type Desempenho, type Turno } from '../src/duelo'
+import { concluirTurno, metaCurta, metaDaRodada, novoDuelo, type Desempenho, type Turno } from '../src/duelo'
 import { NIVEIS } from '../src/niveis'
 import { CLASSICO } from '../src/regras'
 
@@ -31,6 +31,23 @@ describe('duelo', () => {
     expect(t.duelo.pontos).toEqual(pontos)
     expect(t.duelo.primeiro).toBeUndefined()
     expect(t.duelo.arma).toBe(0)
+  })
+
+  it.each<[string, Desempenho, string[], string]>([
+    ['desarmou em 4', 4, ['JOGADOR 1: DESARME EM 3 OU MENOS PARA PONTUAR', 'EM 4, NINGUÉM PONTUA'], 'DESARME EM MENOS DE 4 PARA PONTUAR'],
+    ['desarmou em 1', 1, ['JOGADOR 1 NÃO PONTUA NESTA RODADA', 'DESARME EM 1 PARA EMPATAR'], 'DESARME EM 1 PARA EMPATAR'],
+    ['explodiu', null, ['JOGADOR 1: DESARME PARA PONTUAR'], 'DESARME PARA PONTUAR'],
+  ])('diz o que falta para pontuar quando o primeiro %s', (_, primeiro, longa, curta) => {
+    const { duelo } = jogar(5, primeiro)
+    expect(metaDaRodada(duelo)).toEqual(longa)
+    expect(metaCurta(duelo)).toBe(curta)
+  })
+
+  it('não dá meta no primeiro turno da rodada', () => {
+    for (const d of [novoDuelo(CLASSICO, NIVEIS[0], 5), jogar(5, 4, 5).duelo]) {
+      expect(metaDaRodada(d)).toEqual([])
+      expect(metaCurta(d)).toBeNull()
+    }
   })
 
   it('termina ao chegar à meta', () => {

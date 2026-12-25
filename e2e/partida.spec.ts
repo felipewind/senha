@@ -1,36 +1,19 @@
 import { expect, test, type Page } from '@playwright/test'
+import { fixarSenha, palpitar, veterano } from './apoio'
 import { CLASSICO, CORES, responder, type Cor } from '../src/regras'
 
 const todas: Cor[][] = CORES.flatMap((a) =>
   CORES.flatMap((b) => CORES.flatMap((c) => CORES.map((d) => [a, b, c, d] as Cor[]))),
 ).filter((s) => new Set(s).size === 4)
 
-/** Fixa o sorteio em rosa, amarelo, vermelho, verde, para o teste saber que vai errar. */
-const fixarSenha = (page: Page) =>
-  page.addInitScript(() => {
-    crypto.getRandomValues = <T extends ArrayBufferView | null>(v: T): T => {
-      ;(v as unknown as Uint32Array).fill(5)
-      return v
-    }
-  })
-
 async function iniciar(page: Page, nivel: string) {
   const erros: string[] = []
   page.on('pageerror', (e) => erros.push(e.message))
+  await veterano(page)
   await page.goto('./')
-  await page.getByRole('button', { name: 'Pular abertura' }).click()
   await page.getByRole('button', { name: nivel === 'Duelo' ? 'Duelo a dois' : 'Jogar sozinho' }).click()
   if (nivel !== 'Duelo') await page.getByRole('button', { name: nivel }).click()
   return erros
-}
-
-async function palpitar(page: Page, cores: Cor[], n: number) {
-  for (const c of cores) await page.getByRole('button', { name: `Colocar ${c}` }).click()
-  await page.getByRole('button', { name: 'Cortar o fio' }).click()
-  const item = page.locator('#historico li').nth(n)
-  await expect(item).toBeAttached()
-  const [exatos, deslocados] = (await item.textContent())!.match(/\d+/g)!.map(Number)
-  return { exatos, deslocados }
 }
 
 test('desarma a bomba deduzindo pelas luzes', async ({ page }) => {
@@ -72,7 +55,6 @@ test('pausa, guarda a partida ao recarregar e continua', async ({ page }) => {
   await page.getByRole('button', { name: 'Pausar' }).click()
   await expect(page.getByRole('button', { name: 'Colocar azul' })).toHaveCount(0)
   await page.reload()
-  await page.getByRole('button', { name: 'Pular abertura' }).click()
   await page.getByRole('button', { name: 'Continuar partida' }).click()
   await expect(page.locator('#historico li')).toHaveCount(1)
   await expect(page.getByRole('button', { name: 'Encaixe 1: rosa. Retirar' })).toBeVisible()
@@ -108,11 +90,10 @@ test('duelo: arma, passa o celular, inverte e pontua', async ({ page }) => {
   await segurar(page)
   await palpitar(page, um, 0)
   await page.getByRole('button', { name: 'Ver placar' }).click()
-  await expect(page.locator('#anuncio')).toContainText('JOGADOR 2 DESARMOU EM 1')
+  await expect(page.locator('#anuncio')).toContainText('JOGADOR 2 DESARMOU EM 1. Placar: 0 a 0. JOGADOR 1 NÃO PONTUA NESTA RODADA. DESARME EM 1 PARA EMPATAR.')
 
   // Fechar no meio da rodada mantém o duelo.
   await page.reload()
-  await page.getByRole('button', { name: 'Pular abertura' }).click()
   await page.getByRole('button', { name: 'Continuar duelo' }).click()
   await montar(dois)
   await segurar(page)
@@ -130,8 +111,8 @@ test('explode quando o relógio zera', async ({ page }) => {
     const senha = ['azul', 'rosa', 'verde', 'amarelo']
     localStorage.setItem('senha.partida', JSON.stringify({ v: 1, nivel: 'especialista', senha, palpites: [], atual: [null, null, null, null], decorrido: 178 }))
   })
+  await veterano(page)
   await page.goto('./')
-  await page.getByRole('button', { name: 'Pular abertura' }).click()
   await page.getByRole('button', { name: 'Continuar partida' }).click()
   await expect(page.locator('#anuncio')).toContainText('A bomba explodiu. A senha era azul, rosa, verde, amarelo', { timeout: 15_000 })
   expect(await page.evaluate(() => localStorage.getItem('senha.partida'))).toBeNull()

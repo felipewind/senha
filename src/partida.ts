@@ -1,12 +1,12 @@
 import { chama, encaixe, Fogo, led, parede, pino, placa, rosto, ROSTO, seteSegmentos, type Expressao } from './arte'
 import { menosMovimento, type Cena, type Jogo } from './cenas'
-import { larguraTexto, texto } from './fonte'
+import { larguraTexto, quebrar, texto } from './fonte'
 import { anunciar, type Botao } from './palco'
 import { concluirTurno, nomeJogador, outro, type Duelo, type Turno } from './duelo'
-import { apagarPartida, lerRecorde, registrar, salvarPartida, type Salva } from './guarda'
-import { relogio, type Nivel } from './niveis'
-import { CORES, esgotarTempo, novaPartida, palpitar, type Cor, type Modo, type Partida } from './regras'
-import { som } from './som'
+import { apagarPartida, faltou, jaJogou, lerRecorde, marcarJogou, marcarTerminou, registrar, salvarPartida, type Salva } from './guarda'
+import { relogio, tentativas, vizinho, type Nivel } from './niveis'
+import { CLASSICO, CORES, esgotarTempo, explicar, novaPartida, palpitar, type Cor, type Modo, type Partida } from './regras'
+import { alternarSom, som, somLigado } from './som'
 
 type Fase = 'jogando' | 'revelando' | 'silencio' | 'pavio' | 'explodindo' | 'fim'
 
@@ -28,6 +28,7 @@ interface Bola {
 
 const PAINEL = 52
 const LINHA_LEGENDA = 12
+const FAIXA_GUIA = 28
 const PASSO_LED = 0.24
 const PAUSA_ULTIMO = 0.75
 
@@ -38,6 +39,8 @@ export interface Inicio {
   /** Senha montada por uma pessoa; sem ela, o computador sorteia. */
   senha?: Cor[]
   salva?: Salva
+  /** Senha recém-armada no duelo: o relógio espera, embora a partida já esteja salva. */
+  nova?: boolean
   aoSair: () => void
   /** No duelo, chamado depois do resultado para seguir ao placar. */
   aoConcluir?: (t: Turno) => void
@@ -48,6 +51,8 @@ export class CenaPartida implements Cena {
   private readonly nivel: Nivel
   private readonly duelo: Duelo | null
   private readonly n: number
+  /** Primeira partida solo: avisos explicam cada passo até a segunda jogada. */
+  private readonly guiada: boolean
   private turno: Turno | null = null
   private readonly legenda: ['exato' | 'deslocado', string][]
   /** Segundos que faltam para o segundo toque em Recomeçar valer. */
@@ -55,6 +60,8 @@ export class CenaPartida implements Cena {
   private partida: Partida
   private atual: (Cor | null)[]
   private decorrido = 0
+  /** O relógio espera a primeira cor de uma partida nova. */
+  private comecou: boolean
   private marca = 0
   private pausada = false
   private proximaBatida = 0
@@ -67,11 +74,13 @@ export class CenaPartida implements Cena {
   private susto = 0
   private recorde: number | null
   private recordeNovo = false
+  /** Frase da vitória que não bateu o recorde. */
+  private objetivo: string | null = null
   private fagulhas: Fagulha[] = []
   private bolas: Bola[] = []
   private fundo!: HTMLCanvasElement
   private fogo!: Fogo
-  private m = { visorH: 44, linhasY: 54, linhaH: 22, paletaY: 0, paletaH: 40, acaoY: 0, acaoH: 30, painelY: 0, colX: 0, passoX: 30, d: 18 }
+  private m = { visorH: 44, linhasY: 54, linhaH: 22, paletaY: 0, paletaH: 40, acaoY: 0, acaoH: 30, painelY: 0, guia: false, colX: 0, passoX: 30, d: 18 }
 
   constructor(
     private readonly jogo: Jogo,
@@ -82,18 +91,20 @@ export class CenaPartida implements Cena {
     this.nivel = nivel
     this.duelo = inicio.duelo ?? null
     this.n = modo.tamanho
+    this.guiada = !this.duelo && modo === CLASSICO && !jaJogou()
     this.legenda = modo.soPosicao
       ? [['exato', 'COR NO LUGAR CERTO']]
       : [['exato', 'COR CERTA, LUGAR CERTO'], ['deslocado', 'COR CERTA, LUGAR ERRADO']]
-    this.partida = salva?.partida ?? novaPartida(modo, nivel.tentativas, inicio.senha)
+    this.partida = salva?.partida ?? novaPartida(modo, tentativas(modo, nivel), inicio.senha)
     this.atual = salva?.partida ? [...salva.atual] : this.vazia()
     this.decorrido = salva?.decorrido ?? 0
+    this.comecou = !!salva && !inicio.nova
     this.recorde = lerRecorde(modo, nivel)?.tentativas ?? null
     document.getElementById('historico')!.replaceChildren()
     this.partida.palpites.forEach((_, i) => this.listar(i))
     this.salvar()
     const tempo = nivel.tempo === null ? 'sem limite de tempo' : `${relogio(this.resta())} no relógio`
-    anunciar(`Bomba armada. Você tem ${this.restam()} tentativas, ${tempo}.`)
+    anunciar(`Bomba armada. Você tem ${this.restam()} tentativas, ${tempo}.${this.guiada ? ` Toque em ${this.n} cores.` : this.comecou ? '' : ' Toque numa cor para começar.'}`)
   }
 
   private vazia = (): (Cor | null)[] => Array(this.modo.tamanho).fill(null)
@@ -104,6 +115,7 @@ export class CenaPartida implements Cena {
   private salvar(): void {
     const { modo, nivel, duelo, partida, atual, decorrido } = this
     if (partida.estado === 'jogando') return salvarPartida({ modo, nivel, duelo, partida, atual, decorrido })
+    marcarTerminou()
     if (!duelo) return apagarPartida(false)
     // O turno já está decidido: guarda o placar para continuar da próxima senha.
     this.turno ??= concluirTurno(duelo, partida.estado === 'desarmada' ? partida.palpites.length : null)
@@ -124,9 +136,15 @@ export class CenaPartida implements Cena {
     const { w, h } = this.jogo.palco
     const painelY = h - PAINEL
     const n = this.partida.tentativas
-    let sobra = h - (6 + 42 + 4 + n * 20 + 5 + this.legenda.length * LINHA_LEGENDA + 32 + 4 + 27 + 4 + PAINEL)
-    const linhaH = 20 + Math.min(14, Math.max(0, Math.floor(sobra / n)))
-    sobra = Math.max(0, sobra - (linhaH - 20) * n)
+    const fixo = 6 + 42 + 4 + 5 + this.legenda.length * LINHA_LEGENDA + 32 + 4 + 27 + 4 + PAINEL
+    // Doze linhas só cabem na menor tela com linhas mais baixas.
+    const minimo = Math.min(20, Math.floor((h - fixo) / n))
+    let sobra = h - fixo - n * minimo
+    // Na partida guiada, a legenda continua visível se houver lugar para as duas.
+    const guia = this.guiada && sobra >= FAIXA_GUIA
+    if (guia) sobra -= FAIXA_GUIA
+    const linhaH = minimo + Math.min(34 - minimo, Math.max(0, Math.floor(sobra / n)))
+    sobra = Math.max(0, sobra - (linhaH - minimo) * n)
     const acaoH = 27 + Math.min(10, sobra)
     sobra -= acaoH - 27
     const paletaH = 32 + Math.min(20, sobra)
@@ -137,7 +155,7 @@ export class CenaPartida implements Cena {
     const leds = this.n > 4 ? 38 : 66
     const passoX = Math.min(34, Math.floor((w - 46 - leds) / this.n))
     const d = Math.min(linhaH - 3, 28, passoX - 2)
-    this.m = { visorH, linhasY: 6 + visorH + 4, linhaH, paletaY, paletaH, acaoY, acaoH, painelY, colX: 36, passoX, d }
+    this.m = { visorH, linhasY: 6 + visorH + 4, linhaH, paletaY, paletaH, acaoY, acaoH, painelY, guia, colX: 36, passoX, d }
     this.fundo = parede(w, h)
     this.fogo = new Fogo(w, 70)
     this.atualizarBotoes()
@@ -154,9 +172,10 @@ export class CenaPartida implements Cena {
       const y = this.pausaY()
       lista.push({ id: 'continuar', rotulo: 'Continuar', x: 30, y, w: w - 60, h: 36, acao: () => this.pausar(false) })
       lista.push({ id: 'menu', rotulo: 'Sair para o menu', x: 30, y: y + 42, w: w - 60, h: 36, acao: () => this.sair() })
+      lista.push({ id: 'som', rotulo: somLigado() ? 'Desligar som' : 'Ligar som', x: 30, y: y + 84, w: w - 60, h: 36, acao: () => this.trocarSom() })
     } else if (this.fase === 'jogando') {
       for (const b of this.atalhos()) lista.push(b)
-      lista.push({ id: 'pausa', rotulo: 'Pausar', x: w - 38, y: 6, w: 32, h: m.visorH, acao: () => this.pausar(true) })
+      lista.push({ id: 'pausa', rotulo: 'Pausar', x: w - 38, y: 6, w: 32, h: m.visorH, inativo: !this.comecou, acao: () => this.pausar(true) })
       const linha = this.partida.palpites.length
       this.atual.forEach((c, i) => {
         lista.push({
@@ -189,23 +208,48 @@ export class CenaPartida implements Cena {
     }
     if (this.fase === 'fim') {
       const y = m.acaoY
-      const lw = Math.floor((w - 16) * 0.62)
-      if (this.duelo) lista.push({ id: 'seguir', rotulo: 'Ver placar', x: 6, y, w: lw, h: m.acaoH, acao: () => this.seguir() })
-      else lista.push({ id: 'denovo', rotulo: 'Jogar de novo', x: 6, y, w: lw, h: m.acaoH, acao: () => this.deNovo() })
-      lista.push({ id: 'menu', rotulo: 'Menu', x: 10 + lw, y, w: w - 16 - lw, h: m.acaoH, acao: () => this.sair() })
+      const [a, b, c] = this.colunasFim()
+      const outro = this.outroNivel()
+      if (this.duelo) lista.push({ id: 'seguir', rotulo: 'Ver placar', ...a, y, h: m.acaoH, acao: () => this.seguir() })
+      else lista.push({ id: 'denovo', rotulo: 'Jogar de novo', ...a, y, h: m.acaoH, acao: () => this.deNovo() })
+      if (outro) lista.push({ id: 'nivel', rotulo: `${this.partida.estado === 'explodiu' ? 'Baixar' : 'Subir'} de nível: ${outro.nome}`, ...b, y, h: m.acaoH, acao: () => this.deNovo(outro) })
+      lista.push({ id: 'menu', rotulo: 'Menu', ...(c ?? b), y, h: m.acaoH, acao: () => this.sair() })
     }
     palco.botoes(lista)
+  }
+
+  /** Nível oferecido no fim: acima depois da vitória, abaixo depois da derrota. */
+  private outroNivel = () => (this.duelo ? null : vizinho(this.nivel, this.partida.estado === 'explodiu' ? -1 : 1))
+
+  /** Posições dos dois ou três botões do fim; o primeiro é o principal. */
+  private colunasFim(): { x: number; w: number }[] {
+    const { w } = this.jogo.palco
+    const partes = this.outroNivel() ? [0.43, 0.3, 0.27] : [0.62, 0.38]
+    const livre = w - 12 - 4 * (partes.length - 1)
+    let x = 6
+    return partes.map((p, i) => {
+      const larg = i === partes.length - 1 ? w - 6 - x : Math.floor(livre * p)
+      const coluna = { x, w: larg }
+      x += larg + 4
+      return coluna
+    })
   }
 
   private pausaY = () => this.m.linhasY + Math.floor((this.partida.tentativas * this.m.linhaH) / 2) - 10
 
   private pausar(sim: boolean): void {
-    if (this.fase !== 'jogando' || this.pausada === sim) return
+    if (this.fase !== 'jogando' || !this.comecou || this.pausada === sim) return
     this.pausada = sim
     this.marca = performance.now()
     this.salvar()
     som.menu()
     anunciar(sim ? 'Jogo pausado' : 'Relógio correndo')
+    this.atualizarBotoes()
+  }
+
+  private trocarSom(): void {
+    alternarSom()
+    som.menu()
     this.atualizarBotoes()
   }
 
@@ -220,7 +264,9 @@ export class CenaPartida implements Cena {
     const i = this.atual.indexOf(null)
     if (!this.correndo() || i < 0 || this.atual.includes(c)) return
     this.atual[i] = c
+    this.comecou = true
     som.encaixar()
+    if (this.guiada && !this.partida.palpites.length && !this.atual.includes(null)) anunciar('Agora corte o fio.')
     this.atualizarBotoes()
   }
 
@@ -253,9 +299,9 @@ export class CenaPartida implements Cena {
     this.atualizarBotoes()
   }
 
-  private deNovo(): void {
+  private deNovo(nivel = this.nivel): void {
     som.menu()
-    this.jogo.ir(new CenaPartida(this.jogo, { modo: this.modo, nivel: this.nivel, aoSair: this.inicio.aoSair }), true)
+    this.jogo.ir(new CenaPartida(this.jogo, { modo: this.modo, nivel, aoSair: this.inicio.aoSair }), true)
   }
 
   /** Menu e Recomeçar, no canto do painel, sem precisar pausar antes. */
@@ -289,6 +335,21 @@ export class CenaPartida implements Cena {
     this.salvar()
     som.menu()
     this.inicio.aoSair()
+  }
+
+  /** Pula a revelação da resposta ou a explosão. */
+  tocar(): boolean {
+    if (menosMovimento()) return false
+    if (this.fase === 'revelando') {
+      this.ledsVisiveis = this.n
+      this.concluirPalpite()
+      return true
+    }
+    if (this.fase !== 'pavio' && this.fase !== 'explodindo') return false
+    this.tremor = this.clarao = 0
+    this.fagulhas = []
+    this.mostrarExplosao()
+    return true
   }
 
   tecla(e: KeyboardEvent): void {
@@ -330,7 +391,7 @@ export class CenaPartida implements Cena {
       if (this.confirmar === 0) this.atualizarBotoes()
     }
     if (this.fase === 'jogando') {
-      this.decorrido += real
+      if (this.comecou) this.decorrido += real
       if (this.resta() <= 0) {
         this.partida = esgotarTempo(this.partida)
         this.atual = this.vazia()
@@ -357,15 +418,21 @@ export class CenaPartida implements Cena {
       som.desarmar()
       // No duelo a senha vem de uma pessoa, então não vale recorde.
       this.recordeNovo = !this.duelo && registrar(this.modo, this.nivel, { tentativas: this.partida.palpites.length, segundos: Math.floor(this.decorrido) })
-      this.recorde = lerRecorde(this.modo, this.nivel)?.tentativas ?? this.partida.palpites.length
+      const recorde = lerRecorde(this.modo, this.nivel)
+      this.recorde = recorde?.tentativas ?? this.partida.palpites.length
+      if (!this.duelo && !this.recordeNovo && recorde) this.objetivo = faltou(recorde, this.partida.palpites.length)
       this.mudar('fim')
-      anunciar(`Bomba desarmada em ${this.partida.palpites.length} tentativas. A senha era ${this.partida.senha.join(', ')}.`)
+      anunciar(`Bomba desarmada em ${this.partida.palpites.length} tentativas. A senha era ${this.partida.senha.join(', ')}.${this.objetivo ? ` ${this.objetivo}.` : ''}`)
     } else if (this.fase === 'pavio' && this.tFase > 0.9) {
       this.explodir()
     } else if (this.fase === 'explodindo' && this.tFase > 2.1) {
-      this.mudar('fim')
-      anunciar(`A bomba explodiu. A senha era ${this.partida.senha.join(', ')}.`)
+      this.mostrarExplosao()
     }
+  }
+
+  private mostrarExplosao(): void {
+    this.mudar('fim')
+    anunciar(`A bomba explodiu. A senha era ${this.partida.senha.join(', ')}.`)
   }
 
   /** 1 no começo, 0 no fim: vale o que estiver mais perto de acabar. */
@@ -374,11 +441,12 @@ export class CenaPartida implements Cena {
     return this.nivel.tempo === null ? fios : Math.min(fios, this.resta() / this.nivel.tempo)
   }
 
-  private urgente = () => this.restam() === 1 || this.resta() < 30
+  private urgente = () => this.comecou && (this.restam() === 1 || this.resta() < 30)
 
   private concluirPalpite(): void {
     const { palpites, estado } = this.partida
     const frase = this.listar(palpites.length - 1)
+    if (!this.duelo) marcarJogou()
 
     if (estado === 'desarmada') return this.mudar('silencio')
     som.erro()
@@ -390,7 +458,7 @@ export class CenaPartida implements Cena {
       return this.mudar('pavio')
     }
     const restam = this.restam()
-    anunciar(`${frase}. ${restam === 1 ? 'Último fio!' : `Restam ${restam} tentativas.`}`)
+    anunciar(`${frase}. ${restam === 1 ? 'Último fio!' : `Restam ${restam} tentativas.`}${this.guiada && palpites.length === 1 ? ` ${explicar(palpites[0].resposta)}` : ''}`)
     this.mudar('jogando')
   }
 
@@ -439,7 +507,10 @@ export class CenaPartida implements Cena {
     g.drawImage(this.fundo, 0, 0)
     this.desenharVisor(g)
     g.drawImage(placa(w - 12, m.linhaH * this.partida.tentativas + 4, 0.26), 6, m.linhasY - 2)
-    if (!this.pausada) this.desenharLegenda(g)
+    const dica = this.dica()
+    if (dica) this.desenharDica(g, dica)
+    // No fim do modo solo, o resultado ocupa também o lugar da legenda.
+    if (!this.pausada && (!dica || m.guia) && (this.fase !== 'fim' || this.duelo)) this.desenharLegenda(g)
     if (this.pausada) this.desenharPausa(g)
     else for (let i = 0; i < this.partida.tentativas; i++) this.desenharLinha(g, i)
 
@@ -501,8 +572,9 @@ export class CenaPartida implements Cena {
 
     // Pausa.
     const aperta = this.jogo.palco.pressionado === 'pausa'
-    g.drawImage(placa(26, 32, this.fase === 'jogando' ? 0.46 : 0.2, aperta), w - 38, vy)
-    g.fillStyle = this.fase === 'jogando' ? '#ffe36a' : '#5c584c'
+    const pausavel = this.fase === 'jogando' && this.comecou
+    g.drawImage(placa(26, 32, pausavel ? 0.46 : 0.2, aperta && pausavel), w - 38, vy)
+    g.fillStyle = pausavel ? '#ffe36a' : '#5c584c'
     if (this.pausada) for (let i = 0; i < 6; i++) g.fillRect(w - 29 + i, vy + 10 + i, 1, 12 - i * 2)
     else {
       g.fillRect(w - 30, vy + 11, 3, 10)
@@ -528,6 +600,30 @@ export class CenaPartida implements Cena {
     }
   }
 
+  /** Aviso curto entre o tabuleiro e a paleta. */
+  private dica(): string | null {
+    if (this.fase !== 'jogando' || this.pausada) return null
+    if (this.guiada) {
+      const { palpites } = this.partida
+      if (!palpites.length) return this.atual.includes(null) ? `TOQUE EM ${this.n} CORES` : 'AGORA CORTE O FIO'
+      if (palpites.length === 1 && this.atual.every((c) => !c)) return explicar(palpites[0].resposta)
+    }
+    return this.comecou ? null : 'TOQUE NUMA COR PARA COMEÇAR'
+  }
+
+  /** Sem faixa própria, ocupa o lugar da legenda, para não cobrir o tabuleiro nem a paleta. */
+  private desenharDica(g: CanvasRenderingContext2D, s: string): void {
+    const { w } = this.jogo.palco
+    const y = this.m.guia ? this.m.paletaY - FAIXA_GUIA + 1 : this.m.linhasY + this.partida.tentativas * this.m.linhaH + 4
+    const h = this.m.guia ? FAIXA_GUIA - 4 : this.legenda.length * LINHA_LEGENDA
+    g.fillStyle = 'rgba(8,5,3,0.85)'
+    g.fillRect(6, y, w - 12, h)
+    const escala = h >= 20 && larguraTexto(s, 2) <= w - 20 ? 2 : 1
+    const linhas = quebrar(s, w - 16)
+    const y0 = y + Math.floor((h - (linhas.length - 1) * LINHA_LEGENDA - 7 * escala) / 2)
+    linhas.forEach((l, i) => texto(g, l, w / 2, y0 + i * LINHA_LEGENDA, '#ffe36a', { escala, alinhar: 'centro', sombra: '#120402' }))
+  }
+
   /** Explica as luzes logo abaixo do painel, durante toda a partida. */
   private desenharLegenda(g: CanvasRenderingContext2D): void {
     const { w } = this.jogo.palco
@@ -546,7 +642,7 @@ export class CenaPartida implements Cena {
     const y = this.pausaY()
     texto(g, 'PAUSADO', w / 2, y - 52, '#ff4a2a', { escala: 3, alinhar: 'centro', sombra: '#1a0402' })
     texto(g, 'A BOMBA ESPERA POR VOCÊ', w / 2, y - 20, '#e8e2cc', { alinhar: 'centro' })
-    ;[['continuar', 'CONTINUAR'], ['menu', 'MENU']].forEach(([id, s], i) => {
+    ;[['continuar', 'CONTINUAR'], ['menu', 'MENU'], ['som', somLigado() ? 'SOM: LIGADO' : 'SOM: DESLIGADO']].forEach(([id, s], i) => {
       g.drawImage(placa(w - 60, 36, 0.45, pressionado === id), 30, y + i * 42)
       texto(g, s, w / 2, y + 11 + i * 42, '#ffe36a', { escala: 2, alinhar: 'centro', sombra: '#120a02' })
     })
@@ -597,12 +693,15 @@ export class CenaPartida implements Cena {
     // Um número por tipo de luz. Uma fileira de luzes parecia indicar a posição de cada cor.
     const revelando = i === usadas - 1 && this.fase === 'revelando'
     const acesas = passada ? this.leds(i).slice(0, revelando ? this.ledsVisiveis : undefined) : []
-    const tipos = this.modo.soPosicao ? (['exato'] as const) : (['deslocado', 'exato'] as const)
+    // O símbolo vem antes do número: "1●" parecia "10".
+    const tipos = this.modo.soPosicao ? (['exato'] as const) : (['exato', 'deslocado'] as const)
+    const grupo = 23
+    const vao = Math.max(8, Math.min(18, w - 10 - (fim + 12) - 2 * grupo))
     tipos.forEach((tipo, k) => {
-      const x = w - 21 - k * 28
+      const x = w - 10 - grupo - (tipos.length - 1 - k) * (grupo + vao)
       const n = acesas.filter((a) => a === tipo).length
       g.drawImage(led(n || (passada && !revelando) ? tipo : 'apagado'), x, cy - 5)
-      if (passada) texto(g, String(n), x - 12, cy - 7, !n ? '#7d776a' : tipo === 'exato' ? '#8dff7a' : '#ffb52a', { escala: 2, sombra: '#0c0a08' })
+      if (passada) texto(g, String(n), x + 13, cy - 7, !n ? '#7d776a' : tipo === 'exato' ? '#8dff7a' : '#ffb52a', { escala: 2, sombra: '#0c0a08' })
     })
   }
 
@@ -636,7 +735,9 @@ export class CenaPartida implements Cena {
     const aperta = ativo && this.jogo.palco.pressionado === id
     g.drawImage(placa(w, h, ativo ? 0.44 : 0.18, aperta), x, y)
     const cor = !ativo ? '#7d776a' : escala === 2 ? '#ffe36a' : '#f4efe0'
-    texto(g, s, x + w / 2, y + Math.floor((h - 7 * escala) / 2) + (aperta ? 1 : 0), cor, { alinhar: 'centro', escala, sombra: '#0c0a08' })
+    const linhas = s.split('\n')
+    const y0 = y + Math.floor((h - 7 * escala - (linhas.length - 1) * 11) / 2) + (aperta ? 1 : 0)
+    linhas.forEach((l, i) => texto(g, l, x + w / 2, y0 + i * 11, cor, { alinhar: 'centro', escala, sombra: '#0c0a08' }))
   }
 
   private desenharFim(g: CanvasRenderingContext2D, dt: number, explodiu: boolean): void {
@@ -648,9 +749,16 @@ export class CenaPartida implements Cena {
       this.fogo.desenhar(g, 0, m.acaoY + m.acaoH + 4 - 70, menosMovimento() ? 0 : dt)
     }
     const n = this.partida.palpites.length
-    const y = m.paletaY + Math.floor((m.paletaH - 36) / 2)
-    if (!explodiu) g.drawImage(placa(w - 12, m.paletaH, 0.16), 6, m.paletaY)
-    texto(g, explodiu ? 'VOCÊ EXPLODIU' : 'BOMBA DESARMADA', w / 2, y + 5, explodiu ? '#ffe36a' : '#8dff7a', { escala: 2, alinhar: 'centro', sombra: '#120402' })
+    // O modo solo mostra mais uma linha (recorde ou senha) e usa também o lugar da legenda.
+    const topo = this.duelo ? m.paletaY : m.linhasY + m.linhaH * this.partida.tentativas + 4
+    const altura = m.paletaY + m.paletaH - topo
+    const mostraSenha = explodiu && !this.duelo
+    // Com muitas linhas no tabuleiro sobra pouco: os textos se apertam para a senha continuar grande.
+    const apertado = altura < 50
+    const dp = Math.min(28, altura - (apertado ? 14 : 27), Math.floor((w - 12 - 78) / this.n) - 1)
+    const conteudo = mostraSenha ? (apertado ? 12 : 27) + dp : this.objetivo ? (apertado ? 45 : 48) : 36
+    const y = topo + Math.floor((altura - conteudo) / 2) - (mostraSenha && !apertado ? 4 : 0)
+    if (!explodiu) g.drawImage(placa(w - 12, altura, 0.16), 6, topo)
     const linha = explodiu
       ? this.resta() <= 0
         ? 'O TEMPO ACABOU'
@@ -659,11 +767,24 @@ export class CenaPartida implements Cena {
         ? `NOVO RECORDE: ${n} EM ${relogio(this.decorrido)}!`
         : `${n} ${n === 1 ? 'TENTATIVA' : 'TENTATIVAS'} EM ${relogio(this.decorrido)}`
     const quem = this.duelo ? `${nomeJogador(outro(this.duelo.arma))}: ` : ''
-    texto(g, quem + linha, w / 2, y + 26, '#f4efe0', { alinhar: 'centro', sombra: '#120402' })
-    const lw = Math.floor((w - 16) * 0.62)
-    if (this.duelo) this.botao(g, 'seguir', 'PLACAR', 6, lw, true, 2)
-    else this.botao(g, 'denovo', 'DE NOVO', 6, lw, true, 2)
-    this.botao(g, 'menu', 'MENU', 10 + lw, w - 16 - lw, true, 1)
+    if (mostraSenha && apertado) texto(g, `VOCÊ EXPLODIU: ${linha}`, w / 2, y + 1, '#ffe36a', { alinhar: 'centro', sombra: '#120402' })
+    else {
+      texto(g, explodiu ? 'VOCÊ EXPLODIU' : 'BOMBA DESARMADA', w / 2, y + 5, explodiu ? '#ffe36a' : '#8dff7a', { escala: 2, alinhar: 'centro', sombra: '#120402' })
+      texto(g, quem + linha, w / 2, y + (mostraSenha ? 22 : apertado && this.objetivo ? 23 : 26), '#f4efe0', { alinhar: 'centro', sombra: '#120402' })
+    }
+    if (this.objetivo) texto(g, this.objetivo, w / 2, y + (apertado ? 34 : 39), '#ffb52a', { alinhar: 'centro', sombra: '#120402' })
+    if (mostraSenha) {
+      const rotulo = 'A SENHA ERA:'
+      const x = Math.round((w - larguraTexto(rotulo) - 7 - this.n * (dp + 1)) / 2)
+      const py = y + (apertado ? 12 : 32)
+      texto(g, rotulo, x, py + Math.floor((dp - 7) / 2), '#ffe36a', { sombra: '#120402' })
+      this.partida.senha.forEach((c, i) => g.drawImage(pino(c, dp), x + larguraTexto(rotulo) + 7 + i * (dp + 1), py))
+    }
+    const [a, b, c] = this.colunasFim()
+    if (this.duelo) this.botao(g, 'seguir', 'PLACAR', a.x, a.w, true, 2)
+    else this.botao(g, 'denovo', 'DE NOVO', a.x, a.w, true, 2)
+    if (c) this.botao(g, 'nivel', explodiu ? 'BAIXAR DE\nNÍVEL' : 'SUBIR DE\nNÍVEL', b.x, b.w, true, 1)
+    this.botao(g, 'menu', 'MENU', (c ?? b).x, (c ?? b).w, true, 1)
   }
 
   private desenharPainel(g: CanvasRenderingContext2D): void {

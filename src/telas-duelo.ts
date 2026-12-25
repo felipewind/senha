@@ -1,8 +1,9 @@
 import { encaixe, parede, pino, placa, rosto, ROSTO, type Expressao } from './arte'
 import type { Cena, Jogo } from './cenas'
-import { nomeJogador, novoDuelo, outro, type Duelo, type Turno } from './duelo'
-import { texto } from './fonte'
+import { metaCurta, metaDaRodada, nomeJogador, novoDuelo, outro, type Duelo, type Turno } from './duelo'
+import { quebrar, texto } from './fonte'
 import { salvarPartida, type Salva } from './guarda'
+import { tentativas } from './niveis'
 import { anunciar, type Botao } from './palco'
 import { CenaPartida } from './partida'
 import { CORES, novaPartida, type Cor } from './regras'
@@ -18,7 +19,7 @@ export function armar(jogo: Jogo, duelo: Duelo, aoSair: () => void): void {
 /** Uma partida já armada volta pela tela de passar o celular, para não pegar a pessoa errada. */
 export function retomarDuelo(jogo: Jogo, s: Salva, aoSair: () => void): void {
   if (!s.duelo) return
-  if (s.partida) jogo.ir(new CenaPasse(jogo, s.duelo, s, aoSair), true)
+  if (s.partida) jogo.ir(new CenaPasse(jogo, s.duelo, s, false, aoSair), true)
   else armar(jogo, s.duelo, aoSair)
 }
 
@@ -188,13 +189,13 @@ class CenaArmar implements Cena {
       modo,
       nivel,
       duelo: this.duelo,
-      partida: novaPartida(modo, nivel.tentativas, this.senha as Cor[]),
+      partida: novaPartida(modo, tentativas(modo, nivel), this.senha as Cor[]),
       atual: this.vazia(),
       decorrido: 0,
     }
     salvarPartida(salva)
     // Sem derretimento: a imagem anterior é a tela em que a senha foi montada.
-    this.jogo.ir(new CenaPasse(this.jogo, this.duelo, salva, this.aoSair))
+    this.jogo.ir(new CenaPasse(this.jogo, this.duelo, salva, true, this.aoSair))
   }
 }
 
@@ -209,9 +210,11 @@ class CenaPasse implements Cena {
     private readonly jogo: Jogo,
     private readonly duelo: Duelo,
     private readonly salva: Salva,
+    private readonly nova: boolean,
     private readonly aoSair: () => void,
   ) {
-    anunciar(`Bomba armada. Passe o celular para ${falado(outro(duelo.arma))}.`)
+    const meta = metaCurta(duelo)
+    anunciar(`Bomba armada. Passe o celular para ${falado(outro(duelo.arma))}.${meta ? ` ${meta}.` : ''}`)
   }
 
   montar(): void {
@@ -246,6 +249,7 @@ class CenaPasse implements Cena {
         nivel,
         duelo: this.duelo,
         salva: this.salva,
+        nova: this.nova,
         aoSair: this.aoSair,
         aoConcluir: (t) => this.jogo.ir(new CenaPlacar(this.jogo, t, this.aoSair), true),
       }),
@@ -276,8 +280,11 @@ class CenaPasse implements Cena {
     g.drawImage(f, Math.round(w / 2) - ROSTO.w, fy + 5, ROSTO.w * 2, ROSTO.h * 2)
 
     const { nivel } = this.duelo
-    const restam = nivel.tentativas - (this.salva.partida?.palpites.length ?? 0)
-    if (h > 430) texto(g, `${restam} ${restam === 1 ? 'TENTATIVA' : 'TENTATIVAS'}${nivel.tempo ? ' E O RELÓGIO CORRENDO' : ''}`, w / 2, fy + ROSTO.h * 2 + 18, '#ffb52a', { alinhar: 'centro', sombra: '#000000' })
+    const restam = tentativas(this.duelo.modo, nivel) - (this.salva.partida?.palpites.length ?? 0)
+    const meta = metaCurta(this.duelo)
+    const ty = fy + ROSTO.h * 2 + (h > 430 ? 18 : 14)
+    if (meta) texto(g, meta, w / 2, ty, '#8dff7a', { alinhar: 'centro', sombra: '#000000' })
+    if (h > 430 || meta) texto(g, `${restam} ${restam === 1 ? 'TENTATIVA' : 'TENTATIVAS'}${nivel.tempo ? ' E O RELÓGIO CORRENDO' : ''}`, w / 2, ty + (meta ? 14 : 0), '#ffb52a', { alinhar: 'centro', sombra: '#000000' })
 
     const [ini, menu] = this.botoes
     g.drawImage(placa(ini.w, ini.h, 0.4, segurando), ini.x, ini.y)
@@ -304,7 +311,8 @@ class CenaPlacar implements Cena {
     private readonly aoSair: () => void,
   ) {
     const [a, b] = turno.duelo.pontos
-    anunciar(`${this.titulo().join(' ').replace('!', '')}. Placar: ${a} a ${b}.`)
+    const meta = turno.rodada === null ? metaDaRodada(turno.duelo).map((s) => ` ${s}.`).join('') : ''
+    anunciar(`${this.titulo().join(' ').replace('!', '')}. Placar: ${a} a ${b}.${meta}`)
   }
 
   private titulo(): string[] {
@@ -358,7 +366,7 @@ class CenaPlacar implements Cena {
     texto(g, a, w / 2, y, '#ffe36a', { escala: 2, alinhar: 'centro', sombra: '#1a0402' })
     texto(g, b, w / 2, y + 24, '#ff4a2a', { escala: 2, alinhar: 'centro', sombra: '#1a0402' })
 
-    const py = y + 62
+    const py = y + (h > 450 ? 62 : 46)
     ;([0, 1] as const).forEach((j) => {
       const cx = Math.round(w * (j === 0 ? 0.27 : 0.73))
       g.drawImage(placa(100, 142, 0.3), cx - 50, py)
@@ -375,7 +383,10 @@ class CenaPlacar implements Cena {
         : rodada === null
           ? ['AGORA TROQUEM OS PAPÉIS:', `${nomeJogador(duelo.arma)} ARMA A BOMBA`]
           : [`VENCE QUEM CHEGAR A ${meta}`, `${nomeJogador(duelo.arma)} ARMA A PRÓXIMA`]
-    nota.forEach((s, i) => texto(g, s, w / 2, py + 154 + i * 14, '#f4efe0', { alinhar: 'centro', sombra: '#000000' }))
+    const linhas = nota.map((s) => [s, '#f4efe0'])
+    if (rodada === null) for (const frase of metaDaRodada(duelo)) for (const s of quebrar(frase, w - 24)) linhas.push([s, '#8dff7a'])
+    const passo = h > 450 ? 14 : 12
+    linhas.forEach(([s, cor], i) => texto(g, s, w / 2, py + (h > 450 ? 154 : 150) + i * passo, cor, { alinhar: 'centro', sombra: '#000000' }))
 
     const [seguir, menu] = this.botoes
     botaoGrande(g, seguir, vencedor !== null ? 'REVANCHE' : 'PRÓXIMA BOMBA', pressionado)

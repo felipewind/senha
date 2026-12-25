@@ -1,11 +1,14 @@
 // Tudo o que fica salvo no aparelho. Sem armazenamento, o jogo segue sem guardar.
-import { NIVEIS, type Nivel } from './niveis'
+import { NIVEIS, tentativas, type Nivel } from './niveis'
 import { METAS, type Desempenho, type Duelo } from './duelo'
 import { CLASSICO, CORES, MODOS, novaPartida, palpitar, type Cor, type Modo, type Partida } from './regras'
 
+/** Só quando o aparelho não deixa guardar: vale até fechar o jogo. */
+const memoria = new Map<string, string>()
+
 function ler(chave: string): string | null {
   try {
-    return localStorage.getItem(chave)
+    return memoria.get(chave) ?? localStorage.getItem(chave)
   } catch {
     return null
   }
@@ -15,8 +18,11 @@ function gravar(chave: string, valor: string | null): void {
   try {
     if (valor === null) localStorage.removeItem(chave)
     else localStorage.setItem(chave, valor)
+    memoria.delete(chave)
   } catch {
     // Modo privado ou cota cheia.
+    if (valor === null) memoria.delete(chave)
+    else memoria.set(chave, valor)
   }
 }
 
@@ -45,6 +51,12 @@ export function lerRecorde(modo: Modo, nivel: Nivel): Recorde | null {
 export function superou(novo: Recorde, atual: Recorde | null): boolean {
   if (!atual || novo.tentativas !== atual.tentativas) return !atual || novo.tentativas < atual.tentativas
   return novo.segundos !== null && (atual.segundos === null || novo.segundos < atual.segundos)
+}
+
+/** Quanto faltou para o recorde, numa vitória que não o superou. */
+export function faltou(recorde: Recorde, tentativas: number): string {
+  const d = tentativas - recorde.tentativas
+  return `RECORDE: ${recorde.tentativas} · FALTOU ${d > 0 ? d : 'TEMPO'}`
 }
 
 /** Guarda o resultado se for o melhor; devolve true quando é recorde novo. */
@@ -98,7 +110,7 @@ export function desempacotar(texto: string | null): Salva | null {
     if (!d.senha.every(cor) || !d.palpites.flat().every(cor)) return null
     if (d.atual.length !== modo.tamanho || !d.atual.every((c: unknown) => c === null || cor(c))) return null
     if (typeof d.decorrido !== 'number' || d.decorrido < 0) return null
-    let partida = novaPartida(modo, nivel.tentativas, d.senha)
+    let partida = novaPartida(modo, tentativas(modo, nivel), d.senha)
     for (const p of d.palpites) partida = palpitar(partida, p)
     if (partida.estado !== 'jogando' || (nivel.tempo !== null && d.decorrido >= nivel.tempo)) return null
     return { modo, nivel, duelo, partida, atual: d.atual, decorrido: d.decorrido }
@@ -125,6 +137,29 @@ export function lerPartida(duelo: boolean): Salva | null {
 
 export const salvarPartida = (s: Salva) => gravar(chavePartida(!!s.duelo), empacotar(s))
 export const apagarPartida = (duelo: boolean) => gravar(chavePartida(duelo), null)
+
+// --- Primeira vez -----------------------------------------------------------
+
+/** Já viu a resposta de um palpite no modo solo; até lá, a partida é guiada. */
+export const jaJogou = () => ler('senha.jogou') === 'sim'
+export const marcarJogou = () => gravar('senha.jogou', 'sim')
+
+/** Já terminou uma partida solo ou um turno de duelo; só então o jogo oferece a instalação. */
+export const jaTerminou = () => ler('senha.terminou') === 'sim'
+export const marcarTerminou = () => gravar('senha.terminou', 'sim')
+
+/** A abertura completa só aparece uma vez. */
+export const viuAbertura = () => ler('senha.abertura') === 'sim'
+export const marcarAbertura = () => gravar('senha.abertura', 'sim')
+
+/** Quem já jogava antes de a marca existir não precisa da partida guiada. Chamada ao abrir o jogo. */
+export function reconhecerVeterano(): void {
+  if (ler('senha.jogou') !== null) return
+  const temRecorde = MODOS.some((m) => NIVEIS.some((n) => lerRecorde(m, n)))
+  if (temRecorde) marcarTerminou()
+  const veterano = temRecorde || !!lerPartida(false)?.partida?.palpites.length
+  gravar('senha.jogou', veterano ? 'sim' : 'nao')
+}
 
 // --- Preferências -----------------------------------------------------------
 
