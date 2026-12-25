@@ -16,10 +16,11 @@ A bomba explode quando acabam as tentativas ou o tempo.
 | Sei o que faço | 8 | 5 minutos |
 | Me dê o alicate | 6 | 3 minutos |
 
-Depois de cada palpite, a bomba mostra dois números, sem dizer de quais cores está falando:
+Depois de cada palpite as luzes respondem. A ordem delas não mostra de quais cores estão falando:
 
-- **Verde:** quantas cores estão no lugar certo.
-- **Âmbar:** quantas cores estão na senha, mas no lugar errado (só na senha de 4 cores).
+- **Luz verde:** cor certa no lugar certo.
+- **Anel âmbar:** cor certa no lugar errado (só na senha de 4 cores).
+- **Apagada:** cor que não está na senha (na de 6 cores, cor fora do lugar).
 
 No teclado: `1` a `6` colocam as cores, `Backspace` apaga, `Enter` corta o fio e `Esc` pausa.
 

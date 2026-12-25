@@ -135,7 +135,7 @@ export class CenaPartida implements Cena {
     const visorH = 42 + Math.min(16, sobra)
     const acaoY = painelY - acaoH - 4
     const paletaY = acaoY - paletaH - 4
-    const leds = this.n > 4 ? 38 : 66
+    const leds = this.n > 4 ? 48 : 60
     const passoX = Math.min(34, Math.floor((w - 46 - leds) / this.n))
     const d = Math.min(linhaH - 3, 28, passoX - 2)
     this.m = { visorH, linhasY: 6 + visorH + 4, linhaH, paletaY, paletaH, acaoY, acaoH, painelY, colX: 36, passoX, d }
@@ -601,16 +601,18 @@ export class CenaPartida implements Cena {
       if (cor) g.drawImage(pino(cor, m.d - 2), x + 1, cy - Math.floor(m.d / 2) + 1)
     }
 
-    // Um número por tipo de luz. Uma fileira de luzes parecia indicar a posição de cada cor.
+    const tipos = passada ? this.leds(i) : []
     const revelando = i === usadas - 1 && this.fase === 'revelando'
-    const acesas = passada ? this.leds(i).slice(0, revelando ? this.ledsVisiveis : undefined) : []
-    const tipos = this.modo.soPosicao ? (['exato'] as const) : (['deslocado', 'exato'] as const)
-    tipos.forEach((tipo, k) => {
-      const x = w - 21 - k * 28
-      const n = acesas.filter((a) => a === tipo).length
-      g.drawImage(led(n || (passada && !revelando) ? tipo : 'apagado'), x, cy - 5)
-      if (passada) texto(g, String(n), x - 12, cy - 7, !n ? '#7d776a' : tipo === 'exato' ? '#8dff7a' : '#ffb52a', { escala: 2, sombra: '#0c0a08' })
-    })
+    // Com seis cores as luzes ficam em duas fileiras de três, como no tabuleiro.
+    const duas = this.n > 4
+    const colunas = duas ? this.n / 2 : this.n
+    const passoLed = duas ? 11 : Math.min(14, Math.floor((w - 21 - fim) / colunas))
+    for (let k = 0; k < this.n; k++) {
+      const aceso = passada && (!revelando || k < this.ledsVisiveis)
+      const x = w - 10 - (colunas - (k % colunas)) * passoLed
+      const ly = duas ? cy - 10 + Math.floor(k / colunas) * 10 : cy - 5
+      g.drawImage(led(aceso ? tipos[k] : 'apagado', duas ? 9 : 11), x, ly)
+    }
   }
 
   private desenharControles(g: CanvasRenderingContext2D): void {
