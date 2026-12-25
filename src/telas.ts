@@ -327,7 +327,7 @@ export class CenaAjuda implements Cena {
     this.parede = parede(palco.w, palco.h)
     palco.botoes([{ id: 'voltar', rotulo: 'Voltar', x: 20, y: palco.h - 48, w: palco.w - 40, h: 36, acao: () => this.voltar() }])
     anunciar(
-      'A senha tem 4 ou 6 cores, sem repetir. Cada erro gasta uma tentativa. A bomba explode se acabarem o tempo ou as tentativas. Cada luz verde é uma cor certa no lugar certo. Cada anel âmbar é uma cor certa no lugar errado. Luz apagada é uma cor que não está na senha. A ordem das luzes não mostra quais cores são. Com 6 cores, só acendem as luzes verdes.',
+      'A senha tem 4 ou 6 cores, sem repetir. Cada erro gasta uma tentativa. A bomba explode se acabarem o tempo ou as tentativas. O número verde diz quantas cores estão no lugar certo. O número âmbar diz quantas estão na senha, mas no lugar errado. Eles não dizem quais cores são. Com 6 cores, só há o número verde.',
     )
   }
 
@@ -351,7 +351,7 @@ export class CenaAjuda implements Cena {
     linhas.forEach((s, i) => texto(g, s, x, 50 + i * 13, claro))
 
     let y = 138
-    const legenda = (tipo: 'exato' | 'deslocado' | 'nada', a: string, b: string) => {
+    const legenda = (tipo: 'exato' | 'deslocado', a: string, b: string) => {
       g.drawImage(led(tipo), x + 1, y + 4)
       texto(g, a, x + 20, y, claro)
       texto(g, b, x + 20, y + 12, '#a49e8a')
@@ -359,9 +359,8 @@ export class CenaAjuda implements Cena {
     }
     legenda('exato', 'COR CERTA,', 'LUGAR CERTO')
     legenda('deslocado', 'COR CERTA,', 'MAS NO LUGAR ERRADO')
-    legenda('nada', 'COR QUE NÃO', 'ESTÁ NA SENHA')
-    texto(g, 'A ORDEM DAS LUZES NÃO MOSTRA', x, y + 2, '#ffb52a')
-    texto(g, 'QUAIS CORES SÃO. DEDUZA!', x, y + 15, '#ffb52a')
+    texto(g, 'O NÚMERO DIZ QUANTAS SÃO,', x, y + 2, '#ffb52a')
+    texto(g, 'MAS NÃO QUAIS. DEDUZA!', x, y + 15, '#ffb52a')
 
     if (h > 330 + 62) {
       const f = rosto(1, 0, false, 'normal')
